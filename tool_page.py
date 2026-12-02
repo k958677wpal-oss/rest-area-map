@@ -633,7 +633,7 @@ def load_perf(_get_gc):
             # 지도용(선택 칸): 아직 좌표/업종을 안 채웠으면 그냥 빈 값으로 둠 -> 지도에서는 핀 없이 목록에만 나옴
             "lat": _num(rec.get("위도", "")),
             "lng": _num(rec.get("경도", "")),
-            "biz_major": rec.get("업종대분류", "").strip() or rec.get("입지", "").strip(),
+            "biz_major": rec.get("업종대분류", "").strip(),
             "biz_minor": rec.get("업종세부", "").strip(),
             "biz_name": rec.get("업종명", "").strip(),
             "area": _num(rec.get("면적", "")),
@@ -975,8 +975,8 @@ def load_corp_stores(_get_gc):
             "brand": rec.get("브랜드", "").strip() or "GS25",
             "lat": _num(rec.get("위도", "")),
             "lng": _num(rec.get("경도", "")),
-            "biz_major": rec.get("업종대분류", "").strip() or rec.get("상권", "").strip(),
-            "biz_minor": rec.get("업종세부", "").strip() or rec.get("세부상권", "").strip(),
+            "biz_major": rec.get("업종대분류", "").strip(),
+            "biz_minor": rec.get("업종세부", "").strip(),
             "biz_name": rec.get("업종명", "").strip(),
             "area": _num(rec.get("면적", "")),
             "daily_sales": _num(_pick(rec, "일매출")),
@@ -2906,6 +2906,14 @@ def _render_recent_open_tab(D):
     last_dt = rd["last_date"]
     rep_ym = rd["report_ym"]
     enriched = [_enrich_recent_store(D, s, all_dates, rep_ym) for s in rd["stores"]]
+
+    # 카드·점포 선택 목록을 원시 붙여넣기 열 순서가 아니라 '오픈일 빠른 순'으로 정렬합니다.
+    # (오픈일을 모르는 점포는 맨 뒤, 오픈일이 같으면 점포명 가나다순)
+    def _open_sort_key(it):
+        d_o = _parse_iso_or_kr_date(str(it.get("open_date") or ""))
+        return (d_o is None, d_o or _dt.date.max, it["name"])
+
+    enriched.sort(key=_open_sort_key)
     any_prev_bars = any(it.get("has_prev_bars") for it in enriched)
 
     unmatched_stores = [s["raw_name"] for s in rd["stores"] if not s.get("in_master")]
@@ -5617,6 +5625,72 @@ def _classify_sched_slot(text):
     return "field"
 
 
+_SCHED_INTENT_KWS = ("예정", "목표", "대기", "검토", "추진", "협의", "제출", "제안", "참여", "참가", "미팅", "PT", "현설", "입찰", "오픈", "확정")
+_SCHED_DATE_PAT = re.compile(r"(?:(?:(\d{4})|'?(\d{2}))\s*년\s*)?(\d{1,2})\s*월(?:\s*(\d{1,2})\s*일)?")
+_SCHED_ISO_PAT = re.compile(r"(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})")
+
+
+def _extract_past_schedule_phrases(text, today, max_hits=2):
+    """진행경과 문구에서 '이미 지난 날짜 + 예정성 표현(예정·대기·검토 등)'으로 보이는 구절을 찾습니다.
+    문장을 이해하는 게 아니라 날짜·키워드 규칙으로 찾는 점검 권유용 신호라서 오탐이 있을 수 있고,
+    그래서 브리핑에는 걸린 문구를 그대로 보여 주어 담당자가 바로 무시할 수 있게 합니다.
+    연도가 안 적힌 달은 오늘과 가장 가까운 해석을 고릅니다(12월에 쓴 '1월' = 다음 1월, '10월' = 지난 10월)."""
+    s = str(text or "").strip()
+    if not s:
+        return []
+    hits = []
+
+    def _year_guess(mo):
+        best, best_d = None, None
+        for y in (today.year - 1, today.year, today.year + 1):
+            dist = abs((y - today.year) * 12 + (mo - today.month))
+            if best_d is None or dist < best_d or (dist == best_d and (y, mo) > best):
+                best, best_d = (y, mo), dist
+        return best
+
+    def _add_hit(m_start, m_end, is_past):
+        if not is_past:
+            return
+        win = s[max(0, m_start - 12): m_end + 22]
+        if not any(k in win for k in _SCHED_INTENT_KWS):
+            return
+        if "완료" in win and "예정" not in win:
+            return      # '제출 완료' 같은 지난 일 보고 서술은 제외
+        snippet = re.sub(r"\s+", " ", s[max(0, m_start - 10): m_end + 16]).strip()
+        if snippet and snippet not in hits:
+            hits.append(snippet)
+
+    for m in _SCHED_ISO_PAT.finditer(s):
+        try:
+            d_full = _dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            continue
+        _add_hit(m.start(), m.end(), d_full < today)
+
+    for m in _SCHED_DATE_PAT.finditer(s):
+        if len(hits) >= max_hits:
+            break
+        y4, y2, mo_s, day_s = m.group(1), m.group(2), m.group(3), m.group(4)
+        mo = int(mo_s)
+        if not 1 <= mo <= 12:
+            continue
+        if y4:
+            ym = (int(y4), mo)
+        elif y2:
+            ym = (2000 + int(y2), mo)
+        else:
+            ym = _year_guess(mo)
+        if day_s:
+            try:
+                d_full = _dt.date(ym[0], ym[1], int(day_s))
+            except ValueError:
+                continue
+            _add_hit(m.start(), m.end(), d_full < today)
+        else:
+            _add_hit(m.start(), m.end(), ym < (today.year, today.month))
+    return hits[:max_hits]
+
+
 def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_rows=None, D=None):
     """특정 담당자의 주간 업무보고·활동계획(일정)·입찰 참여 이력을 종합 분석해 정량 지표와 이미지4 스타일 브리핑을 생성합니다."""
     mgr = str(mgr_name or "").strip()
@@ -5700,6 +5774,8 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
     weeks_list = []
     stale_items = []      # 6주 이상 장기 체류 추진물건
     imminent_items = []   # 오픈예상월이 당월~익월인데 아직 '추진물건' 상태인 건
+    overdue_items = []    # 오픈예상월이 이미 지났는데 아직 '추진물건' 상태인 건
+    stale_sched_items = []  # 진행경과 문구 속 일정이 이미 지났는데 예정형으로 남아 있는 건
 
     for r in (prog_own + done_own):
         d = _parse_item_json(r.get("추진물건", ""))
@@ -5722,8 +5798,14 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
             if w_dur >= 6:
                 stale_items.append((nm, w_dur))
             ym_tup = _month_sort_key(d.get("오픈예상월"))
-            if ym_tup != (9999, 99) and ym_tup <= imminent_limit:
-                imminent_items.append((nm, str(d.get("오픈예상월") or "")))
+            if ym_tup != (9999, 99):
+                if ym_tup < (today_dt.year, today_dt.month):
+                    overdue_items.append((nm, str(d.get("오픈예상월") or "")))
+                elif ym_tup <= imminent_limit:
+                    imminent_items.append((nm, str(d.get("오픈예상월") or "")))
+            sched_hits = _extract_past_schedule_phrases(d.get("진행경과"), today_dt)
+            if sched_hits:
+                stale_sched_items.append((nm, sched_hits[0]))
 
     stale_items.sort(key=lambda x: -x[1])
     avg_weeks = (sum(weeks_list) / len(weeks_list)) if weeks_list else 0.0
@@ -5861,6 +5943,24 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
             actions.append(
                 f"<b>오픈 임박 물건 상태 점검:</b> 오픈예상월이 당월·익월로 잡혀 있으나 아직 '추진물건' 단계인 {im_txt}{extra_im}은 "
                 "계약 마무리 일정을 확정하거나 오픈예상월을 현실화해 주세요."
+            )
+        if overdue_items:
+            od_txt = ", ".join(f"<b>{escape(n)}</b>({escape(mth)})" for n, mth in overdue_items[:3])
+            extra_od = f" 외 {len(overdue_items) - 3}건" if len(overdue_items) > 3 else ""
+            actions.append(
+                f"<b>오픈예상월 경과:</b> 오픈예상월이 이미 지났는데 아직 '추진물건' 단계인 {od_txt}{extra_od}은 "
+                "계약·오픈 여부를 확인해 상태를 올리거나 오픈예상월을 다시 잡아 주세요."
+            )
+        if stale_sched_items:
+            _uc_set = set(unchanged_latest_names)
+            sc_txt = ", ".join(
+                f"<b>{escape(n)}</b>(「{escape(p)}」{' · 전주와 문구 동일' if n in _uc_set else ''})"
+                for n, p in stale_sched_items[:3]
+            )
+            extra_sc = f" 외 {len(stale_sched_items) - 3}건" if len(stale_sched_items) > 3 else ""
+            actions.append(
+                f"<b>지난 일정 문구 점검:</b> 진행경과에 적힌 일정이 이미 지난 것으로 보이는 물건 — {sc_txt}{extra_sc}. "
+                "최근 협의 결과나 다음 일정으로 한 줄 갱신해 주세요. (문구 속 날짜를 규칙으로 읽은 참고 신호라 실제와 다르면 무시하셔도 됩니다)"
             )
         if stale_items:
             st_txt = ", ".join(f"<b>{escape(n)}</b>({w}주)" for n, w in stale_items[:3])
@@ -6234,20 +6334,40 @@ def build_map_export_xlsx_bytes(rows):
 def view_store_map(get_gc, D):
     st.markdown(sec_heading("pin", "전국 특수점 지도"), unsafe_allow_html=True)
 
-    team_rows = [{
-        "구분": "우리팀 오픈점", "name": m["name"], "brand": "GS25",
-        "biz_major": m.get("biz_major", ""), "biz_minor": m.get("biz_minor", ""),
-        "biz_name": m.get("biz_name", ""), "area": m.get("area"),
-        "address": m.get("address", ""), "lat": m.get("lat"), "lng": m.get("lng"),
-        "daily_sales": _team_store_latest_daily(D, m["name"]),
-    } for m in D["masters"]]
+    corp_stores = load_corp_stores(get_gc)
+    # 우리팀 점포의 업종대분류·업종세부·업종명이 점포마스터에 비어 있으면,
+    # '전사특수점' 탭에서 같은 점포명(공백 무시)을 찾아 그 값으로 보충합니다.
+    corp_by_key = {}
+    for r in corp_stores:
+        _ck = _norm_store_name_key(r.get("name", ""))
+        if _ck and _ck not in corp_by_key:
+            corp_by_key[_ck] = r
+
+    def _team_biz_fill(m):
+        c = corp_by_key.get(_norm_store_name_key(m["name"]), {})
+        return (
+            m.get("biz_major", "") or c.get("biz_major", ""),
+            m.get("biz_minor", "") or c.get("biz_minor", ""),
+            m.get("biz_name", "") or c.get("biz_name", ""),
+        )
+
+    team_rows = []
+    for m in D["masters"]:
+        t_major, t_minor, t_bname = _team_biz_fill(m)
+        team_rows.append({
+            "구분": "우리팀 오픈점", "name": m["name"], "brand": "GS25",
+            "biz_major": t_major, "biz_minor": t_minor,
+            "biz_name": t_bname, "area": m.get("area"),
+            "address": m.get("address", ""), "lat": m.get("lat"), "lng": m.get("lng"),
+            "daily_sales": _team_store_latest_daily(D, m["name"]),
+        })
     corp_rows = [{
         "구분": "전사 특수점", "name": r["name"], "brand": r.get("brand", "GS25"),
         "biz_major": r.get("biz_major", ""), "biz_minor": r.get("biz_minor", ""),
         "biz_name": r.get("biz_name", ""), "area": r.get("area"),
         "address": r.get("address", ""), "lat": r.get("lat"), "lng": r.get("lng"),
         "daily_sales": r.get("daily_sales"),
-    } for r in load_corp_stores(get_gc)]
+    } for r in corp_stores]
     all_rows = team_rows + corp_rows
 
     if not corp_rows:
