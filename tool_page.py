@@ -24,12 +24,17 @@ import streamlit.components.v1 as components
 PERF_SHEET_NAME = "특수팀_실적관리"
 TAB_STORE = "점포마스터"
 TAB_MONTH = "월실적"
+TAB_MONTH_CUR = "월실적_올해"         # 올해 오픈점 월 마감 실적 누적 탭 (맨 아래로만 추가)
+TAB_MONTH_PAST = "월실적_과거"        # 과거 연도 오픈점 월 마감 실적 탭
+MONTH_HEADERS = ["연월", "점포명", "총매출액(천원)", "영업일수", "매출이익(천원)", "영업이익(천원)"]
 TAB_TARGET = "예상목표"
 TAB_GOAL = "목표"          # (선택) MBO 목표: 대상 | 지표 | 기간 | 목표값
 TAB_MGR = "담당자"         # (선택) 담당자 표시 순서: 담당자 | 순서 | 사용여부(N 이면 화면에서 숨김)
 TAB_CORP = "전사특수점"    # (선택, 지도용) 전사 특수점 현황: 위도/경도/업종/일매출 등
 TAB_DAILY_CUM = "일일_누계원시"      # (선택, 일일보고용) 사내 일일(신) 당월 누계 원시 그대로 붙여넣는 탭
 TAB_DAILY_RECENT = "최근점_일별원시"  # (선택, 일일보고용) 최근 오픈점 일자별 매출 원시 그대로 붙여넣는 탭
+TAB_DAILY_PREV_RECENT = "최근점_전월보관"  # (자동 백업) 월초 7일간 전월 마지막 주 일별 추이 연결용 탭
+PREV_RECENT_HEADERS = ["기준연월", "일자", "점포명", "일매출(천원)"]
 MAP_EXPORT_TAB = "지도_추출"     # 지도 화면에서 '필터링된 목록 내보내기' 눌렀을 때 쓸 탭(없으면 새로 만듦)
 MAP_EXPORT_HEADERS = ["구분", "점포명", "브랜드", "업종대분류", "업종세부", "주소", "위도", "경도", "일매출", "추출일시"]
 TEAM_KEYS = ("팀", "팀전체", "전체", "특수개발팀", "특수팀")
@@ -182,27 +187,29 @@ def _match_master_store(raw_name, raw_code, lookup):
     return by_station_stem.get(st_key)
 
 
-def parse_daily_cum_raw(values, masters, fallback_ym=""):
+def parse_daily_cum_raw(values, masters, fallback_ym="", ref_date=None):
     """'일일_누계원시' 탭에 붙여넣은 사내 '일일(신)' 추출본에서 우리 팀 점포의 당월 누적 매출·영업일수·매출이익을 추출합니다.
     - 상단 제목/빈 줄이 있어도 '매출액'·'영업일수'가 있는 헤더 줄을 자동 탐색합니다.
     - 점포명 열의 헤더가 병합되어 비어 있는 BI 양식(C열 코드, E열 점포명 등)도 행의 속성 칸들을 스캔해 정확히 매칭합니다.
-    - 원 단위 숫자는 자동으로 천원 단위(÷ 1,000)로 변환합니다."""
+    - 원 단위 숫자는 자동으로 천원 단위(÷ 1,000)로 변환합니다.
+    - 상단(A1:H3)에 연월이 명시되어 있으면 최우선 사용하고, 없으면 ref_date(기본: 어제 날짜)와 최대 영업일수를 대조해
+      월초 원시 교체 전/후에도 전월·당월이 섞이지 않게 자동 판별합니다."""
     if not values or len(values) < 2 or not masters:
-        return {"has_raw": False, "ym": fallback_ym, "records": {}, "matched_count": 0}
+        return {"has_raw": False, "ym": fallback_ym, "ym_source": "기본값", "records": {}, "matched_count": 0}
 
-    # 상단 1~2행에 연월(예: 202611, 2026-11)이 적혀 있으면 우선 사용
+    # 상단 1~3행(예: B1 셀)에 연월(예: 202611, 2026-12, 기준연월: 202612)이 적혀 있으면 최우선 사용
     detected_ym = ""
     for r in values[:3]:
         for cell in r[:8]:
             s = str(cell or "").strip()
-            if re.match(r"^20[2-4]\d[-./년\s]*(0?[1-9]|1[0-2])\s*월?$", s):
-                cand = _ym(s)
+            m_ym = re.match(r"^(?:기준연월|연월|기준월)?[\s:=]*(20[2-4]\d[-./년\s]*(?:0?[1-9]|1[0-2]))\s*월?$", s)
+            if m_ym:
+                cand = _ym(m_ym.group(1))
                 if cand:
                     detected_ym = cand
                     break
         if detected_ym:
             break
-    target_ym = detected_ym or fallback_ym
 
     hdr_idx = -1
     i_sales, i_days, i_pl = -1, -1, -1
@@ -218,8 +225,9 @@ def parse_daily_cum_raw(values, masters, fallback_ym=""):
             i_pl = p_cols[0] if p_cols else -1
             break
 
+    init_ym = detected_ym or (ref_date.strftime("%Y%m") if ref_date else fallback_ym)
     if hdr_idx < 0:
-        return {"has_raw": False, "ym": target_ym, "records": {}, "matched_count": 0}
+        return {"has_raw": False, "ym": init_ym, "ym_source": "기본값", "records": {}, "matched_count": 0}
 
     lookup = _build_master_lookup(masters)
     raw_matched = {}
@@ -263,7 +271,7 @@ def parse_daily_cum_raw(values, masters, fallback_ym=""):
             sample_dailies.append(abs(sales_v) / days_v)
 
     if not raw_matched:
-        return {"has_raw": False, "ym": target_ym, "records": {}, "matched_count": 0}
+        return {"has_raw": False, "ym": init_ym, "ym_source": "기본값", "records": {}, "matched_count": 0}
 
     # 원 단위 자동 판별: 일매출 중앙값이 50,000 이상이면 원 단위로 보고 1,000으로 나눔
     sample_dailies.sort()
@@ -279,9 +287,27 @@ def parse_daily_cum_raw(values, masters, fallback_ym=""):
             "days": d["days"],
             "pl": (d["pl"] / scale) if d["pl"] is not None else None,
         }
+
+    # 연월 확정: 셀 명시 > (ref_date 영업일수 검증: 월초 교체 전 전월 28~31일 원시가 남아 있으면 전월로 자동 유지) > fallback_ym
+    if detected_ym:
+        target_ym = detected_ym
+        ym_source = "명시"
+    elif ref_date is not None:
+        if max_days > ref_date.day + 1:
+            prev_month_end = ref_date.replace(day=1) - _dt.timedelta(days=1)
+            target_ym = prev_month_end.strftime("%Y%m")
+            ym_source = "전월자동"
+        else:
+            target_ym = ref_date.strftime("%Y%m")
+            ym_source = "자동"
+    else:
+        target_ym = fallback_ym
+        ym_source = "기본값"
+
     return {
         "has_raw": True,
         "ym": target_ym,
+        "ym_source": ym_source,
         "records": scaled,
         "matched_count": len(scaled),
         "max_days": max_days,
@@ -308,19 +334,82 @@ def _parse_iso_or_kr_date(s, default_year=None):
     return None
 
 
-def parse_recent_daily_raw(values, masters):
-    """'최근점_일별원시' 탭에 붙여넣은 BI 일자별 매출 리포트(상단 리포트 필터 메타 포함)를 파싱합니다."""
-    if not values or len(values) < 2:
-        return {"has_raw": False, "stores": [], "dates": [], "last_date": None, "report_ym": ""}
+def _parse_prev_recent_backup(prev_values, masters):
+    """'최근점_전월보관' 백업 탭에서 전월 말일 일자별 매출(천원) 데이터를 읽어 반환합니다."""
+    backup_by_date = {}
+    existing_by_ym = {}
+    if not prev_values or len(prev_values) < 2:
+        return backup_by_date, existing_by_ym
+    lookup = _build_master_lookup(masters) if masters else ({}, {}, {})
+    for rec in _records(prev_values):
+        d_obj = _parse_iso_or_kr_date(rec.get("일자", ""))
+        raw_nm = rec.get("점포명", "").strip()
+        val_k = _num(_pick(rec, "일매출"))
+        if d_obj is None or not raw_nm or val_k is None or val_k <= 0:
+            continue
+        matched = _match_master_store(raw_nm, "", lookup) if masters else None
+        sname = matched or raw_nm
+        ym_key = _ym(rec.get("기준연월", "")) or d_obj.strftime("%Y%m")
+        backup_by_date.setdefault(d_obj, {})[sname] = val_k
+        existing_by_ym.setdefault(ym_key, {})[(d_obj.isoformat(), sname)] = round(val_k, 2)
+    return backup_by_date, existing_by_ym
 
-    # 리포트 필터 줄에 기간(년월) = 202611 이 있으면 연도 힌트로 추출
+
+def _sync_prev_recent_backup(doc, tail_snapshots, prev_values, masters):
+    """최근점_일별원시에 5일 이상(또는 20일 이후) 쌓인 달의 마지막 10일 치를 '최근점_전월보관' 탭에 자동 백업합니다.
+    (이미 같은 데이터가 저장되어 있으면 쓰기 API를 호출하지 않아 속도 저하가 전혀 없습니다.)"""
+    if not tail_snapshots:
+        return
+    _, existing_by_ym = _parse_prev_recent_backup(prev_values or [], masters)
+    changed = False
+    for ym_key, snap_map in tail_snapshots.items():
+        cur_saved = existing_by_ym.setdefault(ym_key, {})
+        for k_pair, new_v in snap_map.items():
+            old_v = cur_saved.get(k_pair)
+            if old_v is None or abs(old_v - new_v) >= 0.05:
+                cur_saved[k_pair] = round(new_v, 2)
+                changed = True
+    if not changed:
+        return
+    try:
+        keep_yms = sorted(existing_by_ym.keys())[-2:]
+        out_rows = [list(PREV_RECENT_HEADERS)]
+        for ym_k in keep_yms:
+            m_dict = existing_by_ym[ym_k]
+            keep_dates = set(sorted({d_iso for (d_iso, _) in m_dict.keys()})[-10:])
+            for (d_iso, s_nm) in sorted(m_dict.keys()):
+                if d_iso in keep_dates:
+                    out_rows.append([ym_k, d_iso, s_nm, round(m_dict[(d_iso, s_nm)], 1)])
+        try:
+            ws = doc.worksheet(TAB_DAILY_PREV_RECENT)
+        except gspread.exceptions.WorksheetNotFound:
+            ws = doc.add_worksheet(title=TAB_DAILY_PREV_RECENT, rows=400, cols=8)
+        ws.clear()
+        ws.update(out_rows, value_input_option="USER_ENTERED")
+    except Exception:
+        pass
+
+
+def parse_recent_daily_raw(values, masters, prev_backup_values=None):
+    """'최근점_일별원시' 탭에 붙여넣은 BI 일자별 매출 리포트(상단 리포트 필터 메타 포함)를 파싱합니다.
+    - 당월 영업일이 7일 이하(월초 1주일간)일 때는 전월 마지막 7일 일자별 매출(원시 내 전월 행 또는 '최근점_전월보관' 백업)을
+      앞쪽에 자동으로 이어 붙여 흐름을 보여주고, 8일 이상 쌓이면 자동으로 당월 데이터만 표시합니다."""
+    empty_res = {
+        "has_raw": False, "stores": [], "dates": [], "cur_dates": [], "prev_tail_dates": [],
+        "has_prev_tail": False, "last_date": None, "report_ym": "", "tail_snapshots": {},
+    }
+    if not values or len(values) < 2:
+        return empty_res
+
+    # 리포트 필터 줄에 기간(년월) = 202611 또는 (202611, 202612) 가 있으면 가장 최신 연월을 힌트로 추출
     hint_ym = ""
     for r in values[:8]:
         joined = " ".join(str(c or "") for c in r[:5])
-        m = re.search(r"기간\(년월\)[^0-9]*(20[2-4]\d(?:0[1-9]|1[0-2]))", joined)
-        if m:
-            hint_ym = m.group(1)
-            break
+        if "기간(년월)" in joined:
+            yms_found = re.findall(r"20[2-4]\d(?:0[1-9]|1[0-2])", joined)
+            if yms_found:
+                hint_ym = max(yms_found)
+                break
     hint_year = int(hint_ym[:4]) if len(hint_ym) >= 4 else datetime.now(KST).year
 
     first_date_row = -1
@@ -329,7 +418,7 @@ def parse_recent_daily_raw(values, masters):
             first_date_row = idx
             break
     if first_date_row < 1:
-        return {"has_raw": False, "stores": [], "dates": [], "last_date": None, "report_ym": hint_ym}
+        return dict(empty_res, report_ym=hint_ym)
 
     # 날짜 시작 행 위쪽 최대 6줄에서 점포코드·점포명 헤더 추출 ('리포트', '데이터 행', '매출액<' 줄은 제외)
     hdr_start = max(0, first_date_row - 6)
@@ -372,7 +461,7 @@ def parse_recent_daily_raw(values, masters):
         })
 
     if not col_defs:
-        return {"has_raw": False, "stores": [], "dates": [], "last_date": None, "report_ym": hint_ym}
+        return dict(empty_res, report_ym=hint_ym)
 
     # 날짜별 값 수집 (같은 날짜가 여러 번 나오면 아래쪽 최신 값 우선)
     by_date = {}
@@ -393,7 +482,7 @@ def parse_recent_daily_raw(values, masters):
                     sample_vals.append(v)
 
     if not by_date:
-        return {"has_raw": False, "stores": [], "dates": [], "last_date": None, "report_ym": hint_ym}
+        return dict(empty_res, report_ym=hint_ym)
 
     sample_vals.sort()
     scale = 1000.0 if (sample_vals and sample_vals[len(sample_vals) // 2] >= 50000.0) else 1.0
@@ -403,6 +492,41 @@ def parse_recent_daily_raw(values, masters):
     dates_with_sales = [d for d in sorted_dates if any((v or 0) > 0 for v in by_date[d].values())]
     last_active_date = dates_with_sales[-1] if dates_with_sales else sorted_dates[-1]
     active_dates = [d for d in sorted_dates if d <= last_active_date]
+    rep_ym = last_active_date.strftime("%Y%m") if last_active_date else hint_ym
+
+    # 자동 백업용 스냅샷 추출: 월별 5일 이상(또는 20일 이후) 쌓인 달의 마지막 10일 치를 보관용으로 정리
+    tail_snapshots = {}
+    unique_store_names = []
+    for cd in col_defs:
+        if cd["name"] not in unique_store_names:
+            unique_store_names.append(cd["name"])
+    for ym_k in sorted({d.strftime("%Y%m") for d in active_dates}):
+        ym_d_list = [d for d in active_dates if d.strftime("%Y%m") == ym_k]
+        if len(ym_d_list) >= 5 or (ym_d_list and ym_d_list[-1].day >= 20):
+            snap_map = {}
+            for d_obj in ym_d_list[-10:]:
+                for sname in unique_store_names:
+                    rv = by_date.get(d_obj, {}).get(sname)
+                    if rv is not None and rv > 0:
+                        snap_map[(d_obj.isoformat(), sname)] = round(rv / scale, 2)
+            if snap_map:
+                tail_snapshots[ym_k] = snap_map
+
+    # 월초 7일 이하일 때만 직전월 마지막 최대 7일(원시 내 전월 행 + 백업 탭)을 앞에 연결, 8일 차부터는 당월만 표시
+    backup_by_date, _ = _parse_prev_recent_backup(prev_backup_values or [], masters)
+    cur_dates = [d for d in active_dates if d.strftime("%Y%m") == rep_ym] if rep_ym else list(active_dates)
+    prev_tail_dates = []
+    if rep_ym and 1 <= len(cur_dates) <= 7:
+        first_of_cur = _dt.date(int(rep_ym[:4]), int(rep_ym[4:]), 1)
+        prev_ym = (first_of_cur - _dt.timedelta(days=1)).strftime("%Y%m")
+        cand_prev = sorted(
+            {d for d in active_dates if d.strftime("%Y%m") == prev_ym}
+            | {d for d in backup_by_date if d.strftime("%Y%m") == prev_ym}
+        )
+        prev_tail_dates = cand_prev[-7:]
+        display_dates = prev_tail_dates + cur_dates
+    else:
+        display_dates = cur_dates if cur_dates else active_dates
 
     seen_names = set()
     stores_out = []
@@ -412,9 +536,14 @@ def parse_recent_daily_raw(values, masters):
             continue
         seen_names.add(sname)
         daily_map = {}
-        for d_obj in active_dates:
-            raw_v = by_date[d_obj].get(sname)
-            daily_map[d_obj] = (raw_v / scale) if raw_v is not None else None
+        for d_obj in display_dates:
+            if d_obj in by_date and sname in by_date[d_obj]:
+                raw_v = by_date[d_obj].get(sname)
+                daily_map[d_obj] = (raw_v / scale) if raw_v is not None else None
+            elif d_obj in backup_by_date and sname in backup_by_date[d_obj]:
+                daily_map[d_obj] = backup_by_date[d_obj][sname]
+            else:
+                daily_map[d_obj] = None
         stores_out.append({
             "name": sname,
             "raw_name": cd["raw_name"],
@@ -423,13 +552,16 @@ def parse_recent_daily_raw(values, masters):
             "daily_map": daily_map,
         })
 
-    rep_ym = last_active_date.strftime("%Y%m") if last_active_date else hint_ym
     return {
         "has_raw": True,
         "stores": stores_out,
-        "dates": active_dates,
+        "dates": display_dates,
+        "cur_dates": cur_dates,
+        "prev_tail_dates": prev_tail_dates,
+        "has_prev_tail": bool(prev_tail_dates),
         "last_date": last_active_date,
         "report_ym": rep_ym,
+        "tail_snapshots": tail_snapshots,
     }
 
 
@@ -441,13 +573,24 @@ def load_perf(_get_gc):
     except Exception as e:
         return {"error": f"'{PERF_SHEET_NAME}' 시트를 열 수 없습니다. 서비스 계정에 공유했는지 확인해 주세요. ({e})"}
 
-    def read_tab(title, auto_create=False):
+    def read_tab(title, auto_create=False, init_headers=None):
         try:
-            return doc.worksheet(title).get_all_values()
+            vals = doc.worksheet(title).get_all_values()
+            if init_headers and (not vals or not any(str(c).strip() for r in vals for c in r)):
+                try:
+                    doc.worksheet(title).update([list(init_headers)], value_input_option="USER_ENTERED")
+                    return [list(init_headers)]
+                except Exception:
+                    pass
+            return vals
         except gspread.exceptions.WorksheetNotFound:
             if auto_create:
                 try:
-                    doc.add_worksheet(title=title, rows=1500, cols=26)
+                    ws_new = doc.add_worksheet(title=title, rows=1500, cols=max(10, len(init_headers or []) + 4))
+                    if init_headers:
+                        ws_new.update([list(init_headers)], value_input_option="USER_ENTERED")
+                        return [list(init_headers)]
+                    return []
                 except Exception:
                     pass
             return None
@@ -455,9 +598,13 @@ def load_perf(_get_gc):
             return None
 
     store_v = read_tab(TAB_STORE)
-    month_v = read_tab(TAB_MONTH)
+    month_legacy_v = read_tab(TAB_MONTH)
+    month_past_v = read_tab(TAB_MONTH_PAST, auto_create=True, init_headers=MONTH_HEADERS)
+    month_cur_v = read_tab(TAB_MONTH_CUR, auto_create=True, init_headers=MONTH_HEADERS)
     target_v = read_tab(TAB_TARGET)
-    missing = [t for t, v in ((TAB_STORE, store_v), (TAB_MONTH, month_v), (TAB_TARGET, target_v)) if v is None]
+    missing = [t for t, v in ((TAB_STORE, store_v), (TAB_TARGET, target_v)) if v is None]
+    if month_legacy_v is None and month_past_v is None and month_cur_v is None:
+        missing.append(TAB_MONTH_CUR)
     if missing:
         return {"error": "시트에 다음 탭이 없습니다: " + ", ".join(missing)}
 
@@ -492,19 +639,33 @@ def load_perf(_get_gc):
         masters.append(m)
         master_by_name[name] = m
 
+    # 월실적 병합: 기존 '월실적' + 분리 탭 '월실적_과거' + '월실적_올해' 순서로 병합(동일 점포·연월 중복 시 영업이익 보존)
     monthly = {}
-    for rec in _records(month_v):
-        ym = _ym(rec.get("연월", ""))
-        name = rec.get("점포명", "").strip()
-        sales = _num(_pick(rec, "총매출액"))
-        if not ym or not name or sales is None:
-            continue
-        monthly.setdefault(name, {})[ym] = {   # 같은 연월·점포는 아래쪽 행이 우선
-            "sales": sales,
-            "days": _num(_pick(rec, "영업일수")) or 0,
-            "pl": _num(_pick(rec, "매출이익")),
-            "op": _num(_pick(rec, "영업이익")),
-        }
+
+    def _ingest_monthly_tab(tab_vals):
+        cnt = 0
+        for rec in _records(tab_vals or []):
+            ym = _ym(rec.get("연월", ""))
+            name = rec.get("점포명", "").strip()
+            sales = _num(_pick(rec, "총매출액"))
+            if not ym or not name or sales is None:
+                continue
+            cnt += 1
+            prev_e = monthly.setdefault(name, {}).get(ym, {})
+            new_pl = _num(_pick(rec, "매출이익"))
+            new_op = _num(_pick(rec, "영업이익"))
+            monthly[name][ym] = {
+                "sales": sales,
+                "days": _num(_pick(rec, "영업일수")) or 0,
+                "pl": new_pl if new_pl is not None else prev_e.get("pl"),
+                "op": new_op if new_op is not None else prev_e.get("op"),
+            }
+        return cnt
+
+    n_legacy = _ingest_monthly_tab(month_legacy_v)
+    n_past = _ingest_monthly_tab(month_past_v)
+    n_cur = _ingest_monthly_tab(month_cur_v)
+    monthly_tab_counts = {"has_legacy_tab": month_legacy_v is not None, "legacy": n_legacy, "past": n_past, "cur": n_cur}
 
     targets = {}
     if target_v and len(target_v) >= 2:
@@ -568,14 +729,16 @@ def load_perf(_get_gc):
         if rec.get("사용여부", "").strip().upper() in ("N", "X", "NO", "FALSE", "0", "미사용", "아니오"):
             mgr_hidden.add(n)
 
-    # 일일보고용 원시 탭 2개(없으면 빈 시트로 자동 생성해 두어 바로 붙여넣기 가능하게 함)
+    # 일일보고용 원시 탭 및 전월 마지막 주 자동 백업 탭 연동
+    prev_recent_v = read_tab(TAB_DAILY_PREV_RECENT, auto_create=True, init_headers=PREV_RECENT_HEADERS)
     recent_raw_v = read_tab(TAB_DAILY_RECENT, auto_create=True)
-    recent_daily = parse_recent_daily_raw(recent_raw_v or [], masters)
+    recent_daily = parse_recent_daily_raw(recent_raw_v or [], masters, prev_backup_values=prev_recent_v or [])
+    if recent_daily.get("tail_snapshots"):
+        _sync_prev_recent_backup(doc, recent_daily["tail_snapshots"], prev_recent_v or [], masters)
 
-    yesterday_ym = (datetime.now(KST).date() - _dt.timedelta(days=1)).strftime("%Y%m")
-    fallback_cum_ym = recent_daily.get("report_ym") or yesterday_ym
+    yesterday_dt = datetime.now(KST).date() - _dt.timedelta(days=1)
     cum_raw_v = read_tab(TAB_DAILY_CUM, auto_create=True)
-    daily_cum_meta = parse_daily_cum_raw(cum_raw_v or [], masters, fallback_ym=fallback_cum_ym)
+    daily_cum_meta = parse_daily_cum_raw(cum_raw_v or [], masters, fallback_ym=yesterday_dt.strftime("%Y%m"), ref_date=yesterday_dt)
 
     if daily_cum_meta.get("has_raw") and daily_cum_meta.get("ym"):
         c_ym = daily_cum_meta["ym"]
@@ -590,9 +753,200 @@ def load_perf(_get_gc):
 
     months = sorted({ym for per in monthly.values() for ym in per})
     return {"error": None, "masters": masters, "master_by_name": master_by_name,
-            "monthly": monthly, "targets": targets, "months": months, "goals": goals, "grades": grades,
+            "monthly": monthly, "monthly_tab_counts": monthly_tab_counts,
+            "targets": targets, "months": months, "goals": goals, "grades": grades,
             "mgr_order": mgr_order, "mgr_hidden": mgr_hidden,
             "daily_cum_meta": daily_cum_meta, "recent_daily": recent_daily}
+
+
+def _fmt_sheet_num(v):
+    """시트 저장용 천원/일수 숫자 포맷 (정수에 가까우면 정수, 소수점이 있으면 소수 첫째 자리)."""
+    if v is None:
+        return ""
+    r1 = round(float(v), 1)
+    return int(round(r1)) if abs(r1 - round(r1)) < 0.05 else r1
+
+
+def save_cum_raw_to_monthly_cur(get_gc, D, target_ym, only_target_year_stores=True):
+    """현재 '일일_누계원시'의 점포별 누적 실적을 '월실적_올해' 탭에 마감 확정 행으로 저장(중복 연월·점포는 덮어쓰기, 영업이익 보존)합니다."""
+    cum_meta = (D or {}).get("daily_cum_meta") or {}
+    if not cum_meta.get("has_raw") or not cum_meta.get("records"):
+        return False, f"`{TAB_DAILY_CUM}` 탭에 반영할 원시 데이터가 없습니다."
+    ym = _ym(target_ym)
+    if not ym:
+        return False, "저장할 마감 연월(YYYYMM) 형식이 올바르지 않습니다."
+
+    target_year = ym[:4]
+    master_by_name = D.get("master_by_name", {})
+    cand_names = list(cum_meta["records"].keys())
+    if only_target_year_stores:
+        cand_names = [nm for nm in cand_names if master_by_name.get(nm, {}).get("open_ym", "")[:4] == target_year]
+    if not cand_names:
+        return False, f"`{TAB_DAILY_CUM}`에서 {target_year}년 오픈점으로 매칭된 점포가 없습니다."
+
+    cand_names.sort(key=lambda nm: (master_by_name.get(nm, {}).get("open_date", ""), nm))
+
+    try:
+        gc = get_gc()
+        doc = gc.open(PERF_SHEET_NAME)
+        try:
+            ws = doc.worksheet(TAB_MONTH_CUR)
+            existing_vals = ws.get_all_values()
+        except gspread.exceptions.WorksheetNotFound:
+            ws = doc.add_worksheet(title=TAB_MONTH_CUR, rows=1500, cols=10)
+            existing_vals = []
+
+        # 기존 행 파싱 (연월·점포명 순서 유지 + 영업이익 보존)
+        rows_list = []
+        idx_map = {}
+        for rec in _records(existing_vals):
+            r_ym = _ym(rec.get("연월", ""))
+            r_nm = rec.get("점포명", "").strip()
+            r_sales = _num(_pick(rec, "총매출액"))
+            if not r_ym or not r_nm or r_sales is None:
+                continue
+            row_item = [
+                r_ym,
+                r_nm,
+                _fmt_sheet_num(r_sales),
+                _fmt_sheet_num(_num(_pick(rec, "영업일수")) or 0),
+                _fmt_sheet_num(_num(_pick(rec, "매출이익"))),
+                _fmt_sheet_num(_num(_pick(rec, "영업이익"))),
+            ]
+            if (r_ym, r_nm) in idx_map:
+                rows_list[idx_map[(r_ym, r_nm)]] = row_item
+            else:
+                idx_map[(r_ym, r_nm)] = len(rows_list)
+                rows_list.append(row_item)
+
+        updated_cnt, added_cnt = 0, 0
+        for nm in cand_names:
+            c_rec = cum_meta["records"][nm]
+            mem_op = D.get("monthly", {}).get(nm, {}).get(ym, {}).get("op")
+            if (ym, nm) in idx_map:
+                pos = idx_map[(ym, nm)]
+                prev_op_cell = rows_list[pos][5]
+                final_op = prev_op_cell if prev_op_cell != "" else _fmt_sheet_num(mem_op)
+                rows_list[pos] = [
+                    ym, nm,
+                    _fmt_sheet_num(c_rec["sales"]),
+                    _fmt_sheet_num(c_rec["days"]),
+                    _fmt_sheet_num(c_rec["pl"]),
+                    final_op,
+                ]
+                updated_cnt += 1
+            else:
+                idx_map[(ym, nm)] = len(rows_list)
+                rows_list.append([
+                    ym, nm,
+                    _fmt_sheet_num(c_rec["sales"]),
+                    _fmt_sheet_num(c_rec["days"]),
+                    _fmt_sheet_num(c_rec["pl"]),
+                    _fmt_sheet_num(mem_op),
+                ])
+                added_cnt += 1
+
+        ws.clear()
+        ws.update([list(MONTH_HEADERS)] + rows_list, value_input_option="USER_ENTERED")
+
+        # 최근점_일별원시 전월 꼬리 백업도 함께 동기화 보장
+        rd = D.get("recent_daily") or {}
+        if rd.get("tail_snapshots"):
+            try:
+                prev_v = doc.worksheet(TAB_DAILY_PREV_RECENT).get_all_values()
+            except Exception:
+                prev_v = []
+            _sync_prev_recent_backup(doc, rd["tail_snapshots"], prev_v, D.get("masters", []))
+
+        load_perf.clear()
+        return True, (
+            f"**{ym_label(ym)}** 마감 실적 **{len(cand_names)}점**(신규 {added_cnt}점 · 갱신 {updated_cnt}점)을 "
+            f"`{TAB_MONTH_CUR}` 탭에 확정 저장했습니다!"
+        )
+    except Exception as e:
+        return False, f"시트 저장 중 오류가 발생했습니다: {e}"
+
+
+def organize_monthly_split_tabs(get_gc, D, active_year, exclude_ym=""):
+    """기존 '월실적'·'월실적_과거'·'월실적_올해'의 모든 마감 행을 읽어,
+    오픈연도가 active_year(예: '2026')인 점포는 '월실적_올해'로, 이전 연도 오픈점은 '월실적_과거'로 자동 분류·정리합니다.
+    (해가 바뀔 때 2027년 기준으로 실행하면 2026년 오픈점이 자동으로 '월실적_과거'로 일괄 이관됩니다.)"""
+    yr_str = str(active_year).strip()
+    excl = _ym(exclude_ym) if exclude_ym else ""
+    master_by_name = (D or {}).get("master_by_name", {})
+
+    try:
+        gc = get_gc()
+        doc = gc.open(PERF_SHEET_NAME)
+
+        def _safe_vals(t_name):
+            try:
+                return doc.worksheet(t_name).get_all_values()
+            except Exception:
+                return []
+
+        merged_map = {}
+        for src_vals in (_safe_vals(TAB_MONTH), _safe_vals(TAB_MONTH_PAST), _safe_vals(TAB_MONTH_CUR)):
+            for rec in _records(src_vals):
+                ym = _ym(rec.get("연월", ""))
+                nm = rec.get("점포명", "").strip()
+                sales = _num(_pick(rec, "총매출액"))
+                if not ym or not nm or sales is None:
+                    continue
+                if excl and ym == excl:
+                    continue
+                prev = merged_map.get((ym, nm), {})
+                pl_v = _num(_pick(rec, "매출이익"))
+                op_v = _num(_pick(rec, "영업이익"))
+                merged_map[(ym, nm)] = {
+                    "ym": ym,
+                    "name": nm,
+                    "sales": sales,
+                    "days": _num(_pick(rec, "영업일수")) or 0,
+                    "pl": pl_v if pl_v is not None else prev.get("pl"),
+                    "op": op_v if op_v is not None else prev.get("op"),
+                }
+
+        cur_items, past_items = [], []
+        for (_, nm), item in merged_map.items():
+            open_ym = master_by_name.get(nm, {}).get("open_ym", "")
+            if open_ym[:4] == yr_str:
+                cur_items.append(item)
+            else:
+                past_items.append(item)
+
+        cur_items.sort(key=lambda x: (x["ym"], master_by_name.get(x["name"], {}).get("open_date", ""), x["name"]))
+        past_items.sort(key=lambda x: (master_by_name.get(x["name"], {}).get("open_date", ""), x["name"], x["ym"]))
+
+        def _write_split_ws(t_name, items):
+            try:
+                ws = doc.worksheet(t_name)
+            except gspread.exceptions.WorksheetNotFound:
+                ws = doc.add_worksheet(title=t_name, rows=max(1500, len(items) + 200), cols=10)
+            out = [list(MONTH_HEADERS)] + [
+                [
+                    it["ym"], it["name"],
+                    _fmt_sheet_num(it["sales"]),
+                    _fmt_sheet_num(it["days"]),
+                    _fmt_sheet_num(it["pl"]),
+                    _fmt_sheet_num(it["op"]),
+                ]
+                for it in items
+            ]
+            ws.clear()
+            ws.update(out, value_input_option="USER_ENTERED")
+
+        _write_split_ws(TAB_MONTH_CUR, cur_items)
+        _write_split_ws(TAB_MONTH_PAST, past_items)
+        load_perf.clear()
+        excl_note = f" (진행 중인 `{excl}` 임시 행 제외)" if excl else ""
+        return True, (
+            f"자동 분류 완료{excl_note}! `{TAB_MONTH_CUR}`({yr_str}년 오픈점): **{len(cur_items)}행**, "
+            f"`{TAB_MONTH_PAST}`(과거 오픈점): **{len(past_items)}행**으로 정리되었습니다. "
+            f"(기존 `{TAB_MONTH}` 탭은 안전을 위해 그대로 남겨 두었으니 확인 후 시트에서 삭제·숨김 처리하셔도 됩니다.)"
+        )
+    except Exception as e:
+        return False, f"탭 분리 정리 중 오류가 발생했습니다: {e}"
 
 
 @st.cache_data(ttl=300, show_spinner="전사 특수점 데이터를 불러오는 중...")
@@ -2279,7 +2633,8 @@ def _store_target_for_ym(D, name, ym):
 
 
 def _enrich_recent_store(D, st_item, all_dates, report_ym):
-    """최근 오픈점 1개의 일자별 시계열, 당월 평균, 예상일매출, 달성률, 최근 추세를 계산합니다."""
+    """최근 오픈점 1개의 일자별 시계열, 당월 평균, 예상일매출, 달성률, 최근 추세를 계산합니다.
+    (전월 마지막 주 연결 막대가 함께 들어 있어도 일평균·달성률은 당월 실적 기준으로만 정확히 산출합니다.)"""
     name = st_item["name"]
     m = D["master_by_name"].get(name, {})
     open_date_str = m.get("open_date", "")
@@ -2297,24 +2652,31 @@ def _enrich_recent_store(D, st_item, all_dates, report_ym):
             start_dt = first_sale_dates[0]
 
     pts = []
-    valid_vals = []
     for d in all_dates:
         if d < start_dt:
             continue
         v = daily_map.get(d)
-        pts.append({"date": d, "val": v, "is_weekend": d.weekday() >= 5})
-        if v is not None and v > 0:
-            valid_vals.append(v)
+        is_prev = bool(report_ym and d.strftime("%Y%m") != report_ym)
+        pts.append({"date": d, "val": v, "is_weekend": d.weekday() >= 5, "is_prev_month": is_prev})
 
-    avg_daily = (sum(valid_vals) / len(valid_vals)) if valid_vals else None
+    # 전월 원시/백업에 이 점포 데이터가 아예 없는 경우(새로 추적 추가된 점포 등) 앞쪽 빈 전월 칸은 깔끔히 제거
+    if any(p["is_prev_month"] for p in pts) and not any((p["val"] or 0) > 0 for p in pts if p["is_prev_month"]):
+        cur_only = [p for p in pts if not p["is_prev_month"]]
+        if cur_only:
+            pts = cur_only
+
+    cur_valid_vals = [p["val"] for p in pts if (not p["is_prev_month"]) and p["val"] is not None and p["val"] > 0]
+    all_valid_vals = [p["val"] for p in pts if p["val"] is not None and p["val"] > 0]
+    avg_daily = (sum(cur_valid_vals) / len(cur_valid_vals)) if cur_valid_vals else None
     rate = (avg_daily / target * 100.0) if (avg_daily is not None and target) else None
+    has_prev_bars = any(p["is_prev_month"] for p in pts)
 
-    # 최근 추세: 유효 영업일이 6일 이상일 때 전반부 평균 vs 최근 절반(최대 7일) 평균 비교
+    # 최근 추세: 전체 유효 영업일이 6일 이상일 때 전반부 평균 vs 최근 절반(최대 7일) 평균 비교
     trend_dir, trend_pct = "", None
-    if len(valid_vals) >= 6:
-        win = min(7, len(valid_vals) // 2)
-        prev_avg = sum(valid_vals[:-win]) / len(valid_vals[:-win])
-        rec_avg = sum(valid_vals[-win:]) / win
+    if len(all_valid_vals) >= 6:
+        win = min(7, len(all_valid_vals) // 2)
+        prev_avg = sum(all_valid_vals[:-win]) / len(all_valid_vals[:-win])
+        rec_avg = sum(all_valid_vals[-win:]) / win
         if prev_avg > 0:
             diff_p = (rec_avg - prev_avg) / prev_avg * 100.0
             trend_pct = diff_p
@@ -2335,7 +2697,8 @@ def _enrich_recent_store(D, st_item, all_dates, report_ym):
         "target": target,
         "avg_daily": avg_daily,
         "rate": rate,
-        "days_cnt": len(valid_vals),
+        "days_cnt": len(cur_valid_vals),
+        "has_prev_bars": has_prev_bars,
         "pts": pts,
         "trend_dir": trend_dir,
         "trend_pct": trend_pct,
@@ -2343,7 +2706,7 @@ def _enrich_recent_store(D, st_item, all_dates, report_ym):
 
 
 def recent_daily_chart_svg(pts, target=None, compact=False):
-    """최근 오픈점 일자별 막대 + 주황 예상일매출 기준선 + 주말 음영 띠 벡터(SVG) 그래프."""
+    """최근 오픈점 일자별 막대 + 주황 예상일매출 기준선 + 주말 음영 띠 + (월초 7일간) 전월 마지막 주 회색 톤 연결 벡터(SVG) 그래프."""
     W = 520
     H = 146 if compact else 164
     x0, x1 = 10.0, W - 12.0
@@ -2352,6 +2715,9 @@ def recent_daily_chart_svg(pts, target=None, compact=False):
     n = max(len(pts), 1)
     slot = (x1 - x0) / n
     bw = max(4.5, min(22.0, slot * 0.66))
+
+    has_prev = any(p.get("is_prev_month") for p in pts)
+    first_cur_idx = next((i for i, p in enumerate(pts) if not p.get("is_prev_month")), -1) if has_prev else -1
 
     vals = [p["val"] for p in pts if p["val"] is not None and p["val"] > 0]
     if target:
@@ -2363,48 +2729,85 @@ def recent_daily_chart_svg(pts, target=None, compact=False):
 
     out = [f'<svg viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" font-family="Malgun Gothic, sans-serif">']
 
+    # 0) 전월 참고 구간 은은한 배경 영역 표시
+    if first_cur_idx > 0:
+        div_x = x0 + slot * first_cur_idx
+        out.append(f'<rect x="{x0:.1f}" y="{y_top - 6:.1f}" width="{div_x - x0:.1f}" height="{y_base - y_top + 6:.1f}" fill="#f7f9fc" rx="3"/>')
+
     # 1) 주말(토·일) 세로 연회색 음영 띠
     for i, p in enumerate(pts):
         if p["is_weekend"]:
             sx = x0 + slot * i
-            out.append(f'<rect x="{sx:.1f}" y="{y_top - 6:.1f}" width="{slot:.1f}" height="{y_base - y_top + 6:.1f}" fill="#f1f4fb" rx="2"/>')
+            wk_fill = "#eef2f9" if p.get("is_prev_month") else "#f1f4fb"
+            out.append(f'<rect x="{sx:.1f}" y="{y_top - 6:.1f}" width="{slot:.1f}" height="{y_base - y_top + 6:.1f}" fill="{wk_fill}" rx="2"/>')
 
     # 바닥 기준선
     out.append(f'<line x1="{x0:.1f}" y1="{y_base:.1f}" x2="{x1:.1f}" y2="{y_base:.1f}" stroke="#cfd8ea" stroke-width="1.2"/>')
 
-    # 표시할 막대 상단 숫자 위치 선정(겹침 방지)
+    # 표시할 막대 상단 숫자 위치 선정(당월 첫날·최신일·당월 최고일 최우선 보장)
     non_null_indices = [i for i, p in enumerate(pts) if p["val"] is not None and p["val"] > 0]
+    cur_non_null = [i for i in non_null_indices if not pts[i].get("is_prev_month")]
     max_idx = max(non_null_indices, key=lambda i: pts[i]["val"]) if non_null_indices else -1
     min_idx = min(non_null_indices, key=lambda i: pts[i]["val"]) if non_null_indices else -1
     last_idx = non_null_indices[-1] if non_null_indices else -1
-    priority_set = {i for i in (max_idx, min_idx, last_idx) if i >= 0}
+    cur_first_nn = cur_non_null[0] if cur_non_null else -1
+    cur_max_idx = max(cur_non_null, key=lambda i: pts[i]["val"]) if cur_non_null else -1
+    priority_set = {i for i in (cur_first_nn, cur_max_idx, last_idx, max_idx, min_idx) if i >= 0}
 
     # 2) 일자별 막대 및 날짜 라벨
     for i, p in enumerate(pts):
         cx = x0 + slot * (i + 0.5)
         v = p["val"]
         d = p["date"]
-        show_date = (n <= 31) or (i == 0) or (i == n - 1) or (d.day in (1, 5, 10, 15, 20, 25))
+        is_prev = bool(p.get("is_prev_month"))
+        show_date = (n <= 31) or (i == 0) or (i == first_cur_idx) or (i == n - 1) or (d.day in (1, 5, 10, 15, 20, 25))
         if show_date:
-            d_txt = f"{d.month}/{d.day}" if (i == 0 or d.day == 1) and n <= 20 else str(d.day)
-            d_col = "#d0143c" if p["is_weekend"] else "#6b7a99"
-            d_fw = "700" if (p["is_weekend"] or i == last_idx) else "500"
+            use_md = (i == 0 or i == first_cur_idx or d.day == 1) and n <= 20
+            d_txt = f"{d.month}/{d.day}" if use_md else str(d.day)
+            if is_prev:
+                d_col = "#d4748a" if p["is_weekend"] else "#96a3ba"
+                d_fw = "600" if p["is_weekend"] else "500"
+            else:
+                d_col = "#d0143c" if p["is_weekend"] else ("#1f3a73" if i == first_cur_idx else "#6b7a99")
+                d_fw = "700" if (p["is_weekend"] or i == last_idx or i == first_cur_idx) else "500"
             out.append(f'<text x="{cx:.1f}" y="{H - 7}" text-anchor="middle" font-size="9.5" font-weight="{d_fw}" fill="{d_col}">{d_txt}</text>')
 
         if v is not None and v > 0:
             bh = max(2.5, v * scale)
             by = y_base - bh
             achieved = (target is not None and v >= target)
-            bar_col = "#2c4a8a" if achieved else "#9ab0d9"
+            if is_prev:
+                bar_col = "#b9c6dc" if achieved else "#d5dfef"
+                tip_prefix = f"{d.strftime('%m/%d')}(전월): "
+            else:
+                bar_col = "#2c4a8a" if achieved else "#9ab0d9"
+                tip_prefix = f"{d.strftime('%m/%d')}: "
             out.append(
                 f'<rect x="{cx - bw / 2:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="2.5" fill="{bar_col}">'
-                f'<title>{d.strftime("%m/%d")}: {fnum(v)}천원</title></rect>'
+                f'<title>{tip_prefix}{fnum(v)}천원</title></rect>'
             )
 
-    # 3) 주황색 당월 예상일매출 기준선 (숫자보다 먼저 그려서 숫자를 가리지 않음, 카드 상단에 예상 금액이 있으므로 우측 알약 박스는 생략)
+    # 2-b) 전월 | 당월 세로 점선 경계선 및 당월 시작 배지
+    if first_cur_idx > 0:
+        div_x = x0 + slot * first_cur_idx
+        cur_m_num = pts[first_cur_idx]["date"].month
+        out.append(
+            f'<line x1="{div_x:.1f}" y1="{y_top - 10:.1f}" x2="{div_x:.1f}" y2="{y_base + 4:.1f}" '
+            f'stroke="#2c4a8a" stroke-width="1.25" stroke-dasharray="3,2" opacity="0.72"/>'
+        )
+        out.append(
+            f'<text x="{div_x + 4:.1f}" y="11.5" text-anchor="start" font-size="8.8" font-weight="800" fill="#2c4a8a">{cur_m_num}월 ▶</text>'
+        )
+
+    # 3) 주황색 당월 예상일매출 기준선 (전월 참고 구간은 반투명, 당월 구간은 선명하게 표시)
     if target is not None and target > 0:
         ty = max(y_top - 2.0, min(y_base - 2.0, y_base - target * scale))
-        out.append(f'<line x1="{x0:.1f}" y1="{ty:.1f}" x2="{x1:.1f}" y2="{ty:.1f}" stroke="#f08c00" stroke-width="1.9" stroke-dasharray="5,3"/>')
+        if first_cur_idx > 0:
+            div_x = x0 + slot * first_cur_idx
+            out.append(f'<line x1="{x0:.1f}" y1="{ty:.1f}" x2="{div_x:.1f}" y2="{ty:.1f}" stroke="#f08c00" stroke-width="1.5" stroke-dasharray="4,3" opacity="0.45"/>')
+            out.append(f'<line x1="{div_x:.1f}" y1="{ty:.1f}" x2="{x1:.1f}" y2="{ty:.1f}" stroke="#f08c00" stroke-width="1.9" stroke-dasharray="5,3"/>')
+        else:
+            out.append(f'<line x1="{x0:.1f}" y1="{ty:.1f}" x2="{x1:.1f}" y2="{ty:.1f}" stroke="#f08c00" stroke-width="1.9" stroke-dasharray="5,3"/>')
 
     # 4) 값 라벨: 흰색 외곽선(halo)을 입혀 주황 점선과 겹쳐도 또렷하게 읽히도록 맨 위에 배치
     placed_xs = []
@@ -2420,9 +2823,13 @@ def recent_daily_chart_svg(pts, target=None, compact=False):
         placed_xs.append(cx)
         v = pts[i]["val"]
         by = y_base - max(2.5, v * scale)
-        is_hi = (i == last_idx or i == max_idx)
-        t_col = "#1f3a73" if is_hi else "#55648a"
-        t_fw = "800" if is_hi else "700"
+        if pts[i].get("is_prev_month"):
+            t_col = "#7f8da8"
+            t_fw = "600"
+        else:
+            is_hi = (i == last_idx or i == cur_max_idx)
+            t_col = "#1f3a73" if is_hi else "#55648a"
+            t_fw = "800" if is_hi else "700"
         out.append(f'<text x="{cx:.1f}" y="{max(11.0, by - 4.0):.1f}" text-anchor="middle" font-size="9.3" font-weight="{t_fw}" fill="{t_col}" {halo}>{fnum(v)}</text>')
 
     out.append("</svg>")
@@ -2443,13 +2850,14 @@ def _recent_store_card_html(item, compact=False):
 
     place_part = f" · {escape(item['place'])}" if item.get("place") else ""
     tgt_part = f"예상 {fnum(item['target'])}" if item["target"] is not None else "예상 -"
+    days_lbl = f"당월 {item['days_cnt']}일 평균" if item.get("has_prev_bars") else f"{item['days_cnt']}일 평균"
     svg = recent_daily_chart_svg(item["pts"], target=item["target"], compact=compact)
     return (
         f'<div class="rc-card"><div class="rc-head">'
         f'<div class="rc-title-wrap"><div class="rc-name">{escape(item["name"])}{rr_html}</div>'
         f'<div class="rc-sub">{escape(item["manager"])} · {escape(item["type"])}{place_part} · 오픈 {escape(item["open_date"])}</div></div>'
         f'<div class="rc-kpis"><div class="rc-avg"><div class="v">{fnum(item["avg_daily"])}<small>천원/일</small></div>'
-        f'<div class="s">{tgt_part} · {item["days_cnt"]}일 평균</div></div>'
+        f'<div class="s">{tgt_part} · {days_lbl}</div></div>'
         f'<span class="rc-rate {r_cls}">{r_txt}</span></div></div>'
         f'{svg}</div>'
     )
@@ -2470,6 +2878,7 @@ def _render_recent_open_tab(D):
     last_dt = rd["last_date"]
     rep_ym = rd["report_ym"]
     enriched = [_enrich_recent_store(D, s, all_dates, rep_ym) for s in rd["stores"]]
+    any_prev_bars = any(it.get("has_prev_bars") for it in enriched)
 
     unmatched_stores = [s["raw_name"] for s in rd["stores"] if not s.get("in_master")]
     if unmatched_stores:
@@ -2478,10 +2887,20 @@ def _render_recent_open_tab(D):
             f"**{', '.join(unmatched_stores)}** (`점포마스터`와 `예상목표` 탭에 추가하시면 담당자·타입·예상일매출 기준선이 자동 반영됩니다)"
         )
 
+    legend_txt = (
+        "연회색 막대 = 전월 마지막 주(참고) · 세로 점선 우측 네이비/연파랑 = 당월 실적(예상 이상/미달) · 주황 점선 = 당월 예상일매출"
+        if any_prev_bars else
+        "진한 네이비 막대 = 당월 예상일매출 이상 · 연파랑 = 예상 미달 · 주황 점선 = 당월 예상일매출 · 회색띠/빨간 날짜 = 주말(토·일)"
+    )
     st.caption(
         f":material/event: 기준 데이터: **{all_dates[0].strftime('%Y-%m-%d')} ~ {last_dt.strftime('%Y-%m-%d')}** "
-        f"({len(enriched)}점)  |  진한 네이비 막대 = 당월 예상일매출 이상 · 연파랑 = 예상 미달 · 주황 점선 = 당월 예상일매출 · 회색띠/빨간 날짜 = 주말(토·일)"
+        f"({len(enriched)}점)  |  {legend_txt}"
     )
+    if not any_prev_bars and len(rd.get("cur_dates") or all_dates) <= 7:
+        st.caption(
+            ":material/tips_and_updates: 월초(1~7일)에 사내 BI 추출 시 전월+당월 2개월을 함께 체크해 `최근점_일별원시`에 붙여넣으시면 "
+            "전월 마지막 7일 흐름이 회색 톤 막대로 함께 이어지며, 다음 달부터는 자동 백업(`최근점_전월보관`)으로 당월만 붙여넣어도 자동 연결됩니다."
+        )
 
     mgrs = []
     for it in enriched:
@@ -2622,6 +3041,12 @@ def _daily_report_export_html(report_title_date, year_short, end_month_num, team
         )
 
     # 3) 2페이지 최근 오픈점 미니 차트 그리드 HTML
+    p2_has_prev = any(it.get("has_prev_bars") for it in (recent_items or []))
+    p2_meta_txt = (
+        "연회색 = 전월 마지막 주(참고) · 세로선 우측 네이비/연파랑 = 당월 실적(예상 달성/미달) · 주황 점선 = 당월 예상일매출 · 단위: 천원"
+        if p2_has_prev else
+        "네이비 = 예상 달성일 · 연파랑 = 예상 미달일 · 주황 점선 = 당월 예상일매출 · 회색띠/적색일 = 주말(토·일) · 단위: 천원"
+    )
     if recent_items:
         p2_cards = '<div class="rc-grid p2-grid">' + "".join(_recent_store_card_html(it, compact=True) for it in recent_items) + "</div>"
     else:
@@ -2766,7 +3191,7 @@ def _daily_report_export_html(report_title_date, year_short, end_month_num, team
       <div id="page2" class="sheet-page">
         <div class="p-head">
           <div class="p-title">■ 최근 오픈점 일자별 매출 현황 ({escape(report_title_date)})</div>
-          <div class="p-meta">네이비 = 예상 달성일 · 연파랑 = 예상 미달일 · 주황 점선 = 당월 예상일매출 · 회색띠/적색일 = 주말(토·일) · 단위: 천원</div>
+          <div class="p-meta">{p2_meta_txt}</div>
         </div>
         {p2_cards}
       </div>
@@ -2817,10 +3242,11 @@ def _daily_report_export_html(report_title_date, year_short, end_month_num, team
     """
 
 
-def _render_daily_report_tab(get_gc, D, year, myms):
-    """실적 현황 > 3) 일일보고 출력 탭 (문구 자동 완성 + 1·2페이지 이미지 복사/저장 및 PDF 인쇄)."""
+def _render_daily_report_tab(get_gc, D, year, myms, is_admin=False):
+    """실적 현황 > 3) 일일보고 출력 탭 (문구 자동 완성 + 1·2페이지 이미지 복사/저장 및 PDF 인쇄 + 관리자 월 마감 저장)."""
     cum_meta = D.get("daily_cum_meta") or {}
     rd = D.get("recent_daily") or {}
+    tab_cnts = D.get("monthly_tab_counts") or {}
 
     default_dt = rd.get("last_date") or (datetime.now(KST).date() - _dt.timedelta(days=1))
     all_names = [m["name"] for m in D["masters"] if m.get("open_ym", "")[:4] == year]
@@ -2829,21 +3255,91 @@ def _render_daily_report_tab(get_gc, D, year, myms):
         return
 
     # 원시 연동 상태 배너
-    cum_status = (
-        f"당월 누계원시(`{TAB_DAILY_CUM}`): **{ym_label(cum_meta['ym'])} · {cum_meta['matched_count']}점 반영됨**"
-        if cum_meta.get("has_raw") else f"당월 누계원시(`{TAB_DAILY_CUM}`): 미입력 (`월실적` 탭 기준으로 계산 중)"
-    )
+    if cum_meta.get("has_raw"):
+        src_note = "셀 지정" if cum_meta.get("ym_source") == "명시" else f"최대 {cum_meta.get('max_days', 0)}일 영업"
+        cum_status = f"당월 누계원시(`{TAB_DAILY_CUM}`): **{ym_label(cum_meta['ym'])} ({src_note}) · {cum_meta['matched_count']}점 반영됨**"
+    else:
+        cum_status = f"당월 누계원시(`{TAB_DAILY_CUM}`): 미입력 (`{TAB_MONTH_CUR}`/`{TAB_MONTH}` 기준으로 계산 중)"
+
     rec_status = (
         f"최근점 일별원시(`{TAB_DAILY_RECENT}`): **{len(rd.get('stores', []))}점 · {rd['last_date'].strftime('%m/%d')}까지 반영됨**"
         if rd.get("has_raw") and rd.get("last_date") else f"최근점 일별원시(`{TAB_DAILY_RECENT}`): 미입력"
     )
-    st.caption(f":material/sync: {cum_status}  |  {rec_status}")
+    split_status = f"마감보관: `{TAB_MONTH_CUR}` **{tab_cnts.get('cur', 0)}행** · `{TAB_MONTH_PAST}` **{tab_cnts.get('past', 0)}행**"
+    st.caption(f":material/sync: {cum_status}  |  {rec_status}  |  {split_status}")
+
     unmatched_in_rpt = [s["raw_name"] for s in rd.get("stores", []) if not s.get("in_master")]
     if unmatched_in_rpt:
         st.warning(
             f":material/warning: `최근점_일별원시` 점포 중 아직 `점포마스터` 탭에 등록되지 않은 점포가 있습니다: "
             f"**{', '.join(unmatched_in_rpt)}** (`점포마스터`와 `예상목표` 탭에 추가하시면 1페이지 출점수 합계 및 2페이지 예상일매출 기준선에 자동 반영됩니다)"
         )
+
+    if is_admin and get_gc is not None:
+        need_init_split = (tab_cnts.get("legacy", 0) > 0 and tab_cnts.get("cur", 0) == 0 and tab_cnts.get("past", 0) == 0)
+        exp_lbl = (
+            "🛠️ 월 마감 확정 저장 · 월실적 탭 분리 관리 (관리자 전용 — 기존 '월실적' 자동 분리 가능!)"
+            if need_init_split else
+            "🛠️ 월 마감 확정 저장 · 월실적 탭 분리 관리 (관리자 전용)"
+        )
+        with st.expander(exp_lbl, expanded=False):
+            ad1, ad2 = st.columns(2)
+            with ad1:
+                st.markdown("**① 월말 마감분 → `월실적_올해` 원클릭 확정 저장**")
+                st.caption(
+                    "매월 말일 누계 보고 직후(다음 달 1일 원시로 덮어쓰기 전) 누르면 현재 `일일_누계원시` 데이터가 "
+                    "`월실적_올해` 탭 맨 아래에 천원 단위로 자동 저장됩니다. (`B1` 셀에 `202612`처럼 연월을 적어두면 해당 월로 고정 인식)"
+                )
+                def_arch_ym = cum_meta.get("ym") or default_dt.strftime("%Y%m")
+                ac1, ac2 = st.columns([1.2, 1.8])
+                with ac1:
+                    arch_ym_in = st.text_input("저장할 마감 연월 (YYYYMM)", value=def_arch_ym, key="dr_admin_archive_ym")
+                with ac2:
+                    only_cur_yr = st.checkbox("해당 연도 오픈점만 저장 (권장)", value=True, key="dr_admin_archive_only_cur_yr")
+                if st.button(
+                    f"📌 현재 일일_누계원시 → '{TAB_MONTH_CUR}' 확정 저장",
+                    type="primary", use_container_width=True, key="dr_admin_archive_btn",
+                    disabled=not bool(cum_meta.get("has_raw")),
+                ):
+                    ok_a, msg_a = save_cum_raw_to_monthly_cur(get_gc, D, arch_ym_in, only_target_year_stores=only_cur_yr)
+                    if ok_a:
+                        st.session_state["dr_admin_flash"] = ("success", msg_a)
+                        st.rerun()
+                    else:
+                        st.error(msg_a)
+
+            with ad2:
+                st.markdown("**② `월실적_올해` / `월실적_과거` 탭 자동 분류 · 연도 이관**")
+                st.caption(
+                    f"현재 행 수 — 기존 `{TAB_MONTH}`: **{tab_cnts.get('legacy', 0)}행** · "
+                    f"`{TAB_MONTH_CUR}`: **{tab_cnts.get('cur', 0)}행** · `{TAB_MONTH_PAST}`: **{tab_cnts.get('past', 0)}행**\n\n"
+                    "기존 `월실적`을 올해/과거 탭으로 처음 나누거나, 새해(예: 2027년)가 되었을 때 전년도 오픈점을 `월실적_과거`로 한 번에 옮깁니다."
+                )
+                cur_live_ym = cum_meta.get("ym") or (datetime.now(KST).date() - _dt.timedelta(days=1)).strftime("%Y%m")
+                sc1, sc2 = st.columns([1.1, 1.9])
+                with sc1:
+                    split_yr_in = st.text_input("올해 오픈점 기준연도", value=str(year), key="dr_admin_split_yr")
+                with sc2:
+                    excl_live = st.checkbox(
+                        f"진행 중 당월({cur_live_ym}) 임시 행 제외",
+                        value=True, key="dr_admin_split_excl_cur",
+                    )
+                if st.button(
+                    f"🗂️ '{TAB_MONTH_CUR}' / '{TAB_MONTH_PAST}' 자동 분류 정리 실행",
+                    use_container_width=True, key="dr_admin_split_btn",
+                ):
+                    ok_s, msg_s = organize_monthly_split_tabs(
+                        get_gc, D, split_yr_in, exclude_ym=(cur_live_ym if excl_live else ""),
+                    )
+                    if ok_s:
+                        st.session_state["dr_admin_flash"] = ("success", msg_s)
+                        st.rerun()
+                    else:
+                        st.error(msg_s)
+
+        flash = st.session_state.pop("dr_admin_flash", None)
+        if flash:
+            st.success(flash[1])
 
     open_full = [f"{year}{mo:02d}" for mo in range(1, 13)]
     team_g = calc_group(D, all_names, myms, open_yms=open_full)
@@ -3069,7 +3565,7 @@ def _render_perf_overview(D, yms, period_text, year, myms, mfull, mshort):
             _mgr_box(mgr, mi)
 
 
-def view_performance(D, yms, period_text, year, myms, mfull, mshort, get_gc=None):
+def view_performance(D, yms, period_text, year, myms, mfull, mshort, get_gc=None, is_admin=False):
     rd = D.get("recent_daily") or {}
     rec_cnt = len(rd.get("stores", [])) if rd.get("has_raw") else 0
     rec_tab_lbl = f":material/trending_up: 최근 오픈점 일별 추이 ({rec_cnt})" if rec_cnt else ":material/trending_up: 최근 오픈점 일별 추이"
@@ -3085,7 +3581,7 @@ def view_performance(D, yms, period_text, year, myms, mfull, mshort, get_gc=None
     with t_recent:
         _render_recent_open_tab(D)
     with t_daily_rpt:
-        _render_daily_report_tab(get_gc, D, year, myms)
+        _render_daily_report_tab(get_gc, D, year, myms, is_admin=is_admin)
 
 
 def view_stores(D, yms, period_text):
@@ -6851,7 +7347,7 @@ def render_tool(get_gc, user_id="", user_name="", is_admin=False):
         ":material/folder: 자료실",
     ])
     with tab_perf:
-        view_performance(D, yms, period_text, period_year, myms, mfull, mshort, get_gc=get_gc)
+        view_performance(D, yms, period_text, period_year, myms, mfull, mshort, get_gc=get_gc, is_admin=is_admin)
     with tab_store:
         # 점포 현황의 상세 매출/영업이익은 조회 연도와 무관하게 항상 '기준연도(오늘 날짜 기준 올해)'
         # 실적을 보여줍니다(= 지금 얼마 팔고 있는지 확인용). 목록 필터(오픈연도 등)는 view_stores 안에서
