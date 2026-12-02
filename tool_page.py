@@ -633,8 +633,10 @@ def load_perf(_get_gc):
             # 지도용(선택 칸): 아직 좌표/업종을 안 채웠으면 그냥 빈 값으로 둠 -> 지도에서는 핀 없이 목록에만 나옴
             "lat": _num(rec.get("위도", "")),
             "lng": _num(rec.get("경도", "")),
-            "biz_major": rec.get("업종대분류", "").strip(),
+            "biz_major": rec.get("업종대분류", "").strip() or rec.get("입지", "").strip(),
             "biz_minor": rec.get("업종세부", "").strip(),
+            "biz_name": rec.get("업종명", "").strip(),
+            "area": _num(rec.get("면적", "")),
         }
         masters.append(m)
         master_by_name[name] = m
@@ -951,8 +953,8 @@ def organize_monthly_split_tabs(get_gc, D, active_year, exclude_ym=""):
 
 @st.cache_data(ttl=300, show_spinner="전사 특수점 데이터를 불러오는 중...")
 def load_corp_stores(_get_gc):
-    """'전사특수점' 탭(선택): 지도 전용 데이터. 탭이 아직 없거나 비어 있으면 그냥 빈 목록을 돌려줍니다(오류 아님).
-    기대 열(이름이 비슷하면 알아서 매칭): 점포명 | 브랜드 | 위도 | 경도 | 업종대분류 | 업종세부 | 일매출 | 폐점여부 | 오픈일 | 주소"""
+    """'전사특수점' 탭(선택): 지도 및 유사점 비교 전용 데이터. 탭이 아직 없거나 비어 있으면 빈 목록을 돌려줍니다(오류 아님).
+    기대 열: 점포명 | 브랜드 | 위도 | 경도 | 업종대분류 | 업종세부 | 업종명 | 면적 | 일매출 | 폐점여부 | 오픈일 | 주소"""
     try:
         gc = _get_gc()
         doc = gc.open(PERF_SHEET_NAME)
@@ -973,9 +975,11 @@ def load_corp_stores(_get_gc):
             "brand": rec.get("브랜드", "").strip() or "GS25",
             "lat": _num(rec.get("위도", "")),
             "lng": _num(rec.get("경도", "")),
-            "biz_major": rec.get("업종대분류", "").strip(),
-            "biz_minor": rec.get("업종세부", "").strip(),
-            "daily_sales": _num(rec.get("일매출", "")),
+            "biz_major": rec.get("업종대분류", "").strip() or rec.get("상권", "").strip(),
+            "biz_minor": rec.get("업종세부", "").strip() or rec.get("세부상권", "").strip(),
+            "biz_name": rec.get("업종명", "").strip(),
+            "area": _num(rec.get("면적", "")),
+            "daily_sales": _num(_pick(rec, "일매출")),
             "address": rec.get("주소", "").strip(),
             "open_date": rec.get("오픈일", "").strip(),
         })
@@ -1518,6 +1522,30 @@ table.wk-tbl td.wk-num { white-space: nowrap; }
 .st-key-bid_export_bar [data-testid="stHorizontalBlock"] { align-items: center !important; }
 .bid-comp-chip { display: inline-block; font-size: 11px; font-weight: 700; color: #3a4a6b; background: #eef2fa;
     border-radius: 6px; padding: 1px 6px; margin: 1px 2px; white-space: nowrap; }
+/* 주간보고 > 업무·파이프라인 AI 진단 카드 (이미지4 스타일) */
+.ai-kpi-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 8px 0 12px; }
+.ai-kpi-bot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
+@media (max-width: 860px) { .ai-kpi-top, .ai-kpi-bot { grid-template-columns: minmax(0, 1fr); } }
+.ai-kcard { background: #ffffff; border: 1px solid #dfe5f2; border-radius: 12px; padding: 14px 18px;
+    box-shadow: 0 1px 4px rgba(31,58,115,.04); }
+.ai-kcard .kl { font-size: 12.5px; font-weight: 700; color: #6b7a99; margin-bottom: 5px; display: flex; align-items: center; gap: 5px; }
+.ai-kcard .kv { font-size: 24px; font-weight: 900; color: #16223b; line-height: 1.15; letter-spacing: -0.4px; }
+.ai-kcard .kv small { font-size: 13px; font-weight: 700; color: #6b7a99; margin-left: 4px; }
+.ai-kcard .ks { font-size: 12px; font-weight: 600; color: #7d8aa8; margin-top: 5px; }
+.ai-diag-box { background: linear-gradient(180deg, #fafbff 0%, #ffffff 60px); border: 1.5px solid #cdd8f3;
+    border-radius: 14px; padding: 18px 22px 16px; box-shadow: 0 4px 14px rgba(44,74,138,.07); margin-bottom: 16px; }
+.ai-diag-title { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 800; color: #4256b4; margin-bottom: 12px; }
+.ai-one-head { display: flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 800; color: #16223b; margin-bottom: 5px; }
+.ai-dot { display: inline-block; width: 13px; height: 13px; border-radius: 50%; flex: none; border: 2px solid rgba(0,0,0,.12); }
+.ai-dot.good { background: #12b886; }
+.ai-dot.ok { background: #3b6fd8; }
+.ai-dot.warn { background: #f59f00; }
+.ai-one-body { font-size: 14px; color: #24324d; line-height: 1.55; margin-bottom: 14px; }
+.ai-sec-h { font-size: 13.5px; font-weight: 800; color: #1f2d4d; margin: 12px 0 6px; }
+.ai-ul, .ai-ol { margin: 4px 0 10px; padding-left: 20px; font-size: 13.5px; color: #2b3a58; line-height: 1.65; }
+.ai-ul li, .ai-ol li { margin-bottom: 4px; }
+.ai-close-msg { font-size: 13.5px; font-weight: 700; color: #1f3a73; margin-top: 8px; }
+.ai-foot { font-size: 11.5px; color: #8c98b0; margin-top: 12px; padding-top: 9px; border-top: 1px dashed #e3e8f3; }
 </style>
 """
 
@@ -3950,67 +3978,107 @@ def load_team_display_members(_get_gc):
     return names
 
 
+# 2026년 12월 1주차 전환 시점에 옛 월~일 기준으로 제출되었던 '2026-11-6' 데이터를 '2026-12-1'로 자동 이관·호환합니다.
+_LEGACY_WEEK_CODE_MAP = {"2026-11-6": "2026-12-1"}
+_TUE_MON_CUTOVER = _dt.date(2026, 11, 30)  # 2026년 12월 1주차부터 화~월 주기 + 과반수(금요일) 월 기준 적용
+
+
+def _norm_week_code(code):
+    s = str(code or "").strip()
+    return _LEGACY_WEEK_CODE_MAP.get(s, s)
+
+
 def wk_info(target_date=None):
-    """주어진 날짜(기본: 오늘)가 속한 주의 (주차코드, 주차표시). 월요일 시작, '그 달 1일이 든 주 = 1주차'"""
+    """주어진 날짜(기본: 오늘)가 속한 주의 (주차코드, 주차표시).
+    - 한 주의 기준: 화요일 ~ 다음 주 월요일 (월요일 회의 당일 출근 후 작성·제출해도 해당 주차 정상 제출로 반영)
+    - 월·주차 산정: 7일 중 과반수(4일 이상)가 속한 달(= 그 주의 금요일이 속한 달) 기준으로 산정해 '6주차' 발생을 방지합니다."""
     if target_date is None:
         target_date = datetime.now(KST).date()
-    monday = target_date - _dt.timedelta(days=target_date.weekday())
-    sunday = monday + _dt.timedelta(days=6)
-    year, month = monday.year, monday.month
+    if target_date < _TUE_MON_CUTOVER:
+        # 2026년 11월 5주차(11/23~11/29) 이전 과거 기록과의 날짜·코드 호환 유지
+        monday = target_date - _dt.timedelta(days=target_date.weekday())
+        sunday = monday + _dt.timedelta(days=6)
+        year, month = monday.year, monday.month
+        first_day = _dt.date(year, month, 1)
+        first_monday = first_day - _dt.timedelta(days=first_day.weekday())
+        week_num = ((monday - first_monday).days // 7) + 1
+        code = f"{year}-{month:02d}-{week_num}"
+        label = f"{year}년 {month}월 {week_num}주차 ({monday.strftime('%m/%d')}~{sunday.strftime('%m/%d')})"
+        return code, label
+
+    # 전환 시점 월요일(2026-11-30)은 바로 12월 1주차(12/01~12/07)로 연결
+    eff_date = _dt.date(2026, 12, 1) if target_date == _TUE_MON_CUTOVER else target_date
+    days_since_tue = (eff_date.weekday() - 1) % 7
+    tuesday = eff_date - _dt.timedelta(days=days_since_tue)
+    end_monday = tuesday + _dt.timedelta(days=6)
+    friday = tuesday + _dt.timedelta(days=3)  # 화~월 7일 중 정중앙(4번째 날) = 과반수 요일이 속한 달
+
+    year, month = friday.year, friday.month
     first_day = _dt.date(year, month, 1)
-    first_monday = first_day - _dt.timedelta(days=first_day.weekday())
-    week_num = ((monday - first_monday).days // 7) + 1
+    first_friday = first_day + _dt.timedelta(days=(4 - first_day.weekday()) % 7)
+    week_num = ((friday - first_friday).days // 7) + 1
     code = f"{year}-{month:02d}-{week_num}"
-    label = f"{year}년 {month}월 {week_num}주차 ({monday.strftime('%m/%d')}~{sunday.strftime('%m/%d')})"
+    label = f"{year}년 {month}월 {week_num}주차 ({tuesday.strftime('%m/%d')}~{end_monday.strftime('%m/%d')})"
     return code, label
 
 
 def wk_parse(code):
     try:
-        y, m, w = str(code).strip().split("-")
+        y, m, w = _norm_week_code(code).split("-")
         return int(y), int(m), int(w)
     except Exception:
         return None
 
 
 def wk_monday(code):
+    """주차코드의 시작일(2026-12-1 이후는 화요일, 그 이전 과거 주차는 월요일)을 반환합니다."""
     p = wk_parse(code)
     if not p:
         return None
     y, m, w = p
     first_day = _dt.date(y, m, 1)
-    first_monday = first_day - _dt.timedelta(days=first_day.weekday())
-    return first_monday + _dt.timedelta(weeks=w - 1)
+    if (y, m) < (2026, 12):
+        first_monday = first_day - _dt.timedelta(days=first_day.weekday())
+        return first_monday + _dt.timedelta(weeks=w - 1)
+    first_friday = first_day + _dt.timedelta(days=(4 - first_day.weekday()) % 7)
+    first_tuesday = first_friday - _dt.timedelta(days=3)
+    return first_tuesday + _dt.timedelta(weeks=w - 1)
 
 
 def wk_prev(code):
-    mon = wk_monday(code)
-    if mon is None:
+    norm_c = _norm_week_code(code)
+    if norm_c == "2026-12-1":
+        return "2026-11-5"
+    start_dt = wk_monday(norm_c)
+    if start_dt is None:
         return ""
-    return wk_info(mon - _dt.timedelta(days=7))[0]
+    return wk_info(start_dt - _dt.timedelta(days=7))[0]
 
 
 def wk_next(code):
-    mon = wk_monday(code)
-    if mon is None:
+    norm_c = _norm_week_code(code)
+    if norm_c == "2026-11-5":
+        return "2026-12-1"
+    start_dt = wk_monday(norm_c)
+    if start_dt is None:
         return ""
-    return wk_info(mon + _dt.timedelta(days=7))[0]
+    return wk_info(start_dt + _dt.timedelta(days=7))[0]
 
 
 def wk_label_from_code(code):
-    """실제 보고가 없는 주차(이전주/다음주 버튼으로만 이동한 주차)도 라벨을 만들어 보여주기 위한 보조 함수.
-    wk_info()와 같은 모양('2026년 11월 4주차 (11/16~11/22)')을 코드만으로 다시 계산합니다."""
-    p = wk_parse(code)
-    mon = wk_monday(code)
-    if not p or not mon:
+    """실제 보고가 없는 주차(이전주/다음주 버튼으로만 이동한 주차)도 라벨을 만들어 보여주기 위한 보조 함수."""
+    norm_c = _norm_week_code(code)
+    p = wk_parse(norm_c)
+    start_dt = wk_monday(norm_c)
+    if not p or not start_dt:
         return code
     y, mth, w = p
-    sun = mon + _dt.timedelta(days=6)
-    return f"{y}년 {mth}월 {w}주차 ({mon.strftime('%m/%d')}~{sun.strftime('%m/%d')})"
+    end_dt = start_dt + _dt.timedelta(days=6)
+    return f"{y}년 {mth}월 {w}주차 ({start_dt.strftime('%m/%d')}~{end_dt.strftime('%m/%d')})"
 
 
 def wk_short_label(label):
-    # "2026년 11월 4주차 (11/16~11/22)" -> "2026년 11월 4주차"  (연/월을 남겨야 연도 넘어갈 때도 정돈되어 보임)
+    # "2026년 12월 1주차 (12/01~12/07)" -> "2026년 12월 1주차"  (연/월을 남겨야 연도 넘어갈 때도 정돈되어 보임)
     s = str(label)
     return s.split(" (", 1)[0] if " (" in s else s
 
@@ -4020,7 +4088,7 @@ def _weeks_between(first_week, cur_code):
     m1, m2 = wk_monday(first_week), wk_monday(cur_code)
     if not m1 or not m2:
         return 1
-    return max(0, (m2 - m1).days // 7) + 1
+    return max(0, int(round((m2 - m1).days / 7.0))) + 1
 
 
 def _ensure_ws(doc, tab_name, create=True):
@@ -4095,11 +4163,70 @@ def _infer_weekly_type(r):
 
 @st.cache_data(ttl=60, show_spinner=False)
 def load_weekly_all(_get_gc):
-    """SD팀 전용 탭('특수팀_주간보고')만 읽습니다. 휴게소 방문 데이터는 여기 섞이지 않습니다."""
+    """SD팀 전용 탭('특수팀_주간보고')만 읽습니다.
+    옛 기준('2026-11-6')으로 제출된 행이 있으면 자동으로 '2026-12-1 (2026년 12월 1주차)'로 일괄 승계합니다."""
     ws = _weekly_team_ws(_get_gc, create=True)
     if ws is None:
         return []
-    return [_infer_weekly_type(r) for r in _records(ws.get_all_values())]
+    raw_vals = ws.get_all_values()
+    if raw_vals and len(raw_vals) >= 2:
+        header = [str(h).strip() for h in raw_vals[0]]
+        i_code = header.index("주차코드") if "주차코드" in header else -1
+        i_lbl = header.index("주차표시") if "주차표시" in header else -1
+        i_fw = header.index("최초등록주차") if "최초등록주차" in header else -1
+        i_uid = _header_index(header, "사번")
+        i_type = header.index("유형") if "유형" in header else -1
+        i_iid = header.index("아이템ID") if "아이템ID" in header else -1
+
+        # 이미 '2026-12-1'로 저장된 키가 있는지 먼저 수집해 중복 충돌을 방지합니다.
+        existing_new_keys = set()
+        for r in raw_vals[1:]:
+            rc = r[i_code].strip() if 0 <= i_code < len(r) else ""
+            if rc in _LEGACY_WEEK_CODE_MAP.values():
+                ru = r[i_uid].strip() if 0 <= i_uid < len(r) else ""
+                rt = r[i_type].strip() if 0 <= i_type < len(r) else ""
+                ri = r[i_iid].strip() if 0 <= i_iid < len(r) else ""
+                existing_new_keys.add((rc, ru, rt, ri))
+
+        mig_updates = []
+        for rn in range(2, len(raw_vals) + 1):
+            row = list(raw_vals[rn - 1]) + [""] * max(0, len(header) - len(raw_vals[rn - 1]))
+            rc = row[i_code].strip() if i_code >= 0 else ""
+            rfw = row[i_fw].strip() if i_fw >= 0 else ""
+            changed_row = False
+            if rc in _LEGACY_WEEK_CODE_MAP:
+                new_c = _LEGACY_WEEK_CODE_MAP[rc]
+                ru = row[i_uid].strip() if i_uid >= 0 else ""
+                rt = row[i_type].strip() if i_type >= 0 else ""
+                ri = row[i_iid].strip() if i_iid >= 0 else ""
+                if (new_c, ru, rt, ri) not in existing_new_keys:
+                    row[i_code] = new_c
+                    if i_lbl >= 0:
+                        row[i_lbl] = wk_label_from_code(new_c)
+                    changed_row = True
+            if rfw in _LEGACY_WEEK_CODE_MAP and i_fw >= 0:
+                row[i_fw] = _LEGACY_WEEK_CODE_MAP[rfw]
+                changed_row = True
+            if changed_row:
+                raw_vals[rn - 1] = row[:len(header)]
+                mig_updates.append({"range": f"A{rn}", "values": [row[:len(header)]]})
+        if mig_updates:
+            try:
+                ws.batch_update(mig_updates)
+            except Exception:
+                pass
+
+    out = []
+    for r in _records(raw_vals):
+        r = _infer_weekly_type(r)
+        if r.get("주차코드", "").strip() in _LEGACY_WEEK_CODE_MAP:
+            nc = _norm_week_code(r["주차코드"])
+            r["주차코드"] = nc
+            r["주차표시"] = wk_label_from_code(nc)
+        if r.get("최초등록주차", "").strip() in _LEGACY_WEEK_CODE_MAP:
+            r["최초등록주차"] = _norm_week_code(r["최초등록주차"])
+        out.append(r)
+    return out
 
 
 def weekly_clear_cache():
@@ -4460,6 +4587,7 @@ def _weekly_status_banner(submitted_at):
 def _render_weekly_mine(get_gc, records, uid, uname, cur_code, cur_label,
                         D=None, login_members=None, team_display_members=None):
     st.markdown(f"**작성 주차: {cur_label}**")
+    st.caption(":material/schedule: 주간보고 기준: **매주 화요일 ~ 차주 월요일** (월요일 출근 후 회의 전·당일 제출 시에도 이번 주 정상 제출로 반영됩니다)")
     submitted_at = weekly_submitted_at(records, uid, cur_code)
     _weekly_status_banner(submitted_at)
 
@@ -5469,16 +5597,482 @@ def _render_weekly_plan(login_members, team_display_members, records, cur_code, 
     st.caption(":material/history: = 지난주와 동일한 일정")
 
 
+_INS_LEAVE_KWS = ("휴가", "연차", "반차", "휴무", "공가", "병가", "검진")
+_INS_OFFICE_KWS = ("내근", "사무실", "본사", "주간회의", "팀회의", "서류", "품의", "제안서", "보고서", "정리", "검토", "재택", "교육")
+_INS_FIELD_KWS = ("출장", "미팅", "현장", "방문", "실사", "답사", "면담", "협의", "현설", "설명회", "입찰", "투찰", "계약", "오픈", "개점", "외근", "임장")
+
+
+def _classify_sched_slot(text):
+    """주간 일정 한 칸의 텍스트를 'field'(현장·외근) / 'office'(내근·기획) / 'leave'(휴가·기타) / None 으로 분류합니다."""
+    s = str(text or "").strip()
+    if not s or s in ("-", "."):
+        return None
+    if any(k in s for k in _INS_LEAVE_KWS):
+        return "leave"
+    if any(k in s for k in _INS_FIELD_KWS):
+        return "field"
+    if any(k in s for k in _INS_OFFICE_KWS):
+        return "office"
+    # 특수개발 일정 특성상 특정 기관·지역·물건명만 적힌 칸(예: '인천공항', '수원시청')은 외부 일정으로 분류
+    return "field"
+
+
+def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_rows=None, D=None):
+    """특정 담당자의 주간 업무보고·활동계획(일정)·입찰 참여 이력을 종합 분석해 정량 지표와 이미지4 스타일 브리핑을 생성합니다."""
+    mgr = str(mgr_name or "").strip()
+    sorted_wks = sorted([w for w in target_weeks if wk_parse(w)], key=lambda c: wk_parse(c))
+    wk_set = set(sorted_wks)
+
+    my_sub_wks = sorted({
+        r.get("주차코드", "").strip() for r in records
+        if r.get("유형") == "제출완료" and r.get("이름", "").strip() == mgr and r.get("주차코드", "").strip() in wk_set
+    }, key=lambda c: wk_parse(c))
+
+    my_item_rows = [
+        r for r in records
+        if r.get("유형") == "추진물건" and r.get("이름", "").strip() == mgr and r.get("주차코드", "").strip() in wk_set
+    ]
+    item_wks = sorted({r.get("주차코드", "").strip() for r in my_item_rows if wk_parse(r.get("주차코드", ""))},
+                      key=lambda c: wk_parse(c))
+
+    # 가장 최신 파이프라인 스냅샷 주차 (이번 주 아직 미제출이어도 직전 제출 주차 물건을 기준으로 현재 상태 진단)
+    snap_wk = item_wks[-1] if item_wks else (my_sub_wks[-1] if my_sub_wks else cur_code)
+    snap_own = [r for r in my_item_rows if r.get("주차코드", "").strip() == snap_wk]
+
+    # 공동담당자로 참여 중인 타인 주담당 활성 물건 수집
+    co_active = []
+    for r in records:
+        if r.get("유형") == "추진물건" and r.get("주차코드", "").strip() == snap_wk and r.get("이름", "").strip() != mgr:
+            if r.get("상태") == "추진물건":
+                d_co = _parse_item_json(r.get("추진물건", ""))
+                if mgr in _norm_co_managers(d_co.get("공동담당자"), r.get("이름", "")):
+                    co_active.append(r)
+
+    prog_own = [r for r in snap_own if r.get("상태") == "추진물건"]
+    done_own = [r for r in snap_own if r.get("상태") in ("오픈확정", "계약완료")]
+
+    # 기간 내 신규 발굴 건수 (최초등록주차가 조회 기간 내에 속한 고유 물건명 수)
+    new_names = set()
+    all_seen_done_names = set()
+    for r in my_item_rows:
+        d = _parse_item_json(r.get("추진물건", ""))
+        nm = str(d.get("물건명") or "").strip()
+        if not nm:
+            continue
+        if r.get("최초등록주차", "").strip() in wk_set:
+            new_names.add(nm)
+        if r.get("상태") in ("오픈확정", "계약완료"):
+            all_seen_done_names.add(nm)
+
+    # 연속 제출 주차 간 이월 물건의 '진행경과·상태' 실질 업데이트율 계산
+    carry_total, carry_updated = 0, 0
+    unchanged_latest_names = []
+    for idx in range(1, len(item_wks)):
+        w_prev, w_now = item_wks[idx - 1], item_wks[idx]
+        prev_map = {}
+        for r in my_item_rows:
+            if r.get("주차코드", "").strip() == w_prev:
+                d = _parse_item_json(r.get("추진물건", ""))
+                nm = str(d.get("물건명") or "").strip()
+                if nm:
+                    prev_map[nm] = (r.get("상태", ""), str(d.get("진행경과") or "").strip(), str(d.get("오픈예상월") or "").strip())
+        for r in my_item_rows:
+            if r.get("주차코드", "").strip() == w_now:
+                d = _parse_item_json(r.get("추진물건", ""))
+                nm = str(d.get("물건명") or "").strip()
+                if nm and nm in prev_map:
+                    carry_total += 1
+                    cur_sig = (r.get("상태", ""), str(d.get("진행경과") or "").strip(), str(d.get("오픈예상월") or "").strip())
+                    if cur_sig != prev_map[nm]:
+                        carry_updated += 1
+                    elif idx == len(item_wks) - 1 and r.get("상태") == "추진물건":
+                        unchanged_latest_names.append(nm)
+    update_rate = (carry_updated / carry_total * 100.0) if carry_total > 0 else None
+
+    # 추진 기간·상권·추진주체·오픈임박 미확정·장기 체류(6주+) 분석
+    today_dt = datetime.now(KST).date()
+    next_m_total = today_dt.year * 12 + (today_dt.month - 1) + 1
+    imminent_limit = (next_m_total // 12, (next_m_total % 12) + 1)
+
+    biz_counter = {}
+    rr_cnt, sd_cnt = 0, 0
+    est_sales_list = []
+    weeks_list = []
+    stale_items = []      # 6주 이상 장기 체류 추진물건
+    imminent_items = []   # 오픈예상월이 당월~익월인데 아직 '추진물건' 상태인 건
+
+    for r in (prog_own + done_own):
+        d = _parse_item_json(r.get("추진물건", ""))
+        nm = str(d.get("물건명") or "").strip()
+        biz = str(d.get("상권대분류") or d.get("세부상권") or "").strip()
+        if biz:
+            biz_counter[biz] = biz_counter.get(biz, 0) + 1
+        prom = str(d.get("추진주체") or "특수개발").strip()
+        if "R&R" in prom.upper():
+            rr_cnt += 1
+        else:
+            sd_cnt += 1
+        sv = _item_num(d.get("예상매출(천원)"))
+        if sv and sv > 0:
+            est_sales_list.append(sv)
+
+        if r.get("상태") == "추진물건":
+            w_dur = _weeks_between(r.get("최초등록주차") or snap_wk, cur_code)
+            weeks_list.append(w_dur)
+            if w_dur >= 6:
+                stale_items.append((nm, w_dur))
+            ym_tup = _month_sort_key(d.get("오픈예상월"))
+            if ym_tup != (9999, 99) and ym_tup <= imminent_limit:
+                imminent_items.append((nm, str(d.get("오픈예상월") or "")))
+
+    stale_items.sort(key=lambda x: -x[1])
+    avg_weeks = (sum(weeks_list) / len(weeks_list)) if weeks_list else 0.0
+    max_weeks = max(weeks_list) if weeks_list else 0
+
+    # 주간 일정(팀 활동계획) 슬롯 패턴 분석
+    sched_rows = [
+        r for r in records
+        if r.get("유형") == "일정" and r.get("이름", "").strip() == mgr and r.get("주차코드", "").strip() in wk_set
+    ]
+    field_slots, office_slots, leave_slots = 0, 0, 0
+    sched_keywords = {}
+    for sr in sched_rows:
+        try:
+            s_dict = json.loads(sr.get("추진물건", "") or "{}")
+        except Exception:
+            s_dict = {}
+        for sl in SCHEDULE_SLOTS:
+            txt = str(s_dict.get(sl, "") or "").strip()
+            cat = _classify_sched_slot(txt)
+            if cat == "field":
+                field_slots += 1
+            elif cat == "office":
+                office_slots += 1
+            elif cat == "leave":
+                leave_slots += 1
+            if cat in ("field", "office"):
+                for kw in ("미팅", "출장", "실사", "입찰", "설명회", "협의", "오픈", "제안서", "계약"):
+                    if kw in txt:
+                        sched_keywords[kw] = sched_keywords.get(kw, 0) + 1
+
+    work_slots = field_slots + office_slots
+    field_rate = (field_slots / work_slots * 100.0) if work_slots > 0 else None
+
+    # 입찰관리 & 올해 오픈 점포 보조 지표 연동
+    cur_yr = str(today_dt.year)
+    my_bids = [b for b in (bid_rows or []) if b.get("담당자") == mgr and (not b.get("year") or b.get("year") == cur_yr)]
+    bid_win_cnt = sum(1 for b in my_bids if b.get("당사결과") == "낙찰")
+    bid_wait_cnt = sum(1 for b in my_bids if b.get("당사결과") == "진행중")
+    opened_cnt = sum(
+        1 for m in ((D or {}).get("masters") or [])
+        if m.get("manager") == mgr and str(m.get("open_ym", "")).startswith(cur_yr)
+    )
+
+    total_active = len(prog_own) + len(done_own) + len(co_active)
+    top_biz = [k for k, _ in sorted(biz_counter.items(), key=lambda x: -x[1])[:2]]
+    top_biz_txt = " · ".join(top_biz) if top_biz else "다양한 상권"
+
+    # 진단 등급 및 한 줄 진단 생성
+    if total_active == 0 and not my_sub_wks:
+        grade_cls, grade_tag = "warn", "데이터 대기"
+        one_line = f"선택한 기간({len(sorted_wks)}주) 동안 아직 제출된 주간 활동 보고 데이터가 없습니다."
+        why_bullets = ["주간 업무보고 및 팀 활동계획을 제출하면 파이프라인 구성과 활동 패턴 브리핑이 자동으로 생성됩니다."]
+        actions = ["'내 보고 작성' 탭에서 현재 검토·추진 중인 물건과 주간 일정을 등록해 주세요."]
+        closing_msg = "첫 주간보고 제출 후 바로 분석이 시작됩니다."
+    else:
+        score = 65
+        if len(new_names) >= 2:
+            score += 12
+        elif len(new_names) == 1:
+            score += 6
+        if len(done_own) >= 1:
+            score += 10
+        if update_rate is not None:
+            score += 10 if update_rate >= 65 else (-10 if update_rate < 35 else 2)
+        if len(stale_items) >= 3:
+            score -= 12
+        elif len(stale_items) >= 1:
+            score -= 5
+        if field_rate is not None and field_rate >= 50:
+            score += 5
+
+        if score >= 78:
+            grade_cls, grade_tag = "good", "활발 · 선순환"
+        elif score >= 58:
+            grade_cls, grade_tag = "ok", "안정 추진 중"
+        else:
+            grade_cls, grade_tag = "warn", "파이프라인 점검 권장"
+
+        style_tag = (
+            "현장 외근·발굴 중심" if (field_rate is not None and field_rate >= 60)
+            else ("기획·입찰 검토 병행" if (field_rate is not None and field_rate >= 30) else "파이프라인 관리 중심")
+        )
+        prom_focus = (
+            f"R&R 비중({rr_cnt}건)이 높은 편" if rr_cnt > sd_cnt
+            else (f"특수개발({sd_cnt}건)과 R&R({rr_cnt}건) 병행" if rr_cnt > 0 else f"특수개발 직발굴({sd_cnt}건) 중심")
+        )
+        one_line = (
+            f"<b>{grade_tag} ({style_tag}).</b> 현재 총 <b>{total_active}건</b>"
+            f"(추진 {len(prog_own)} · 확정/완료 {len(done_own)}"
+            + (f" · 공동 {len(co_active)}" if co_active else "")
+            + f")의 물건을 관리 중이며, 주로 <b>{escape(top_biz_txt)}</b> 상권({prom_focus})에 집중하고 있습니다."
+        )
+
+        # 왜 이 수준인지 (객관적 근거 3~4줄)
+        why_bullets = []
+        avg_sales_part = f", 입력된 예상일매출 평균은 <b>{fnum(sum(est_sales_list)/len(est_sales_list))}천원</b>" if est_sales_list else ""
+        biz_detail = ", ".join(f"{escape(k)} {v}건" for k, v in sorted(biz_counter.items(), key=lambda x: -x[1])[:3]) or "미분류"
+        why_bullets.append(
+            f"<b>타깃 포트폴리오:</b> 보유 물건 상권은 <b>{biz_detail}</b> 순으로 구성되어 있으며{avg_sales_part}입니다."
+        )
+
+        upd_part = (
+            f"전주 이월 물건의 실질 경과 업데이트율은 <b>{update_rate:.0f}%</b>({carry_updated}/{carry_total}건 갱신)"
+            if update_rate is not None else "현재 조회 구간 내 첫 스냅샷 기준으로 이월 비교 전 단계"
+        )
+        why_bullets.append(
+            f"<b>추진 속도 및 전환:</b> 최근 {len(sorted_wks)}주 중 <b>{len(my_sub_wks)}회</b> 보고를 제출했고, "
+            f"기간 내 신규 발굴 <b>{len(new_names)}건</b> · 계약완료/오픈확정 <b>{len(all_seen_done_names)}건</b>이며 {upd_part}입니다."
+        )
+
+        if work_slots > 0:
+            top_kws = ", ".join(f"{k}({c}회)" for k, c in sorted(sched_keywords.items(), key=lambda x: -x[1])[:3])
+            kw_note = f" 주요 활동 키워드는 <b>{top_kws}</b>입니다." if top_kws else ""
+            why_bullets.append(
+                f"<b>주간 일정(활동계획) 패턴:</b> 기입된 업무 일정 <b>{work_slots}칸</b> 중 현장·외근·미팅이 "
+                f"<b>{field_slots}칸({field_rate:.0f}%)</b>, 내근·서류·회의가 <b>{office_slots}칸</b>입니다.{kw_note}"
+            )
+        else:
+            why_bullets.append(
+                "<b>주간 일정(활동계획) 패턴:</b> 조회 기간 내 기입된 오전/오후 상세 일정 슬롯이 아직 없어 외근·동선 비중은 집계 전입니다."
+            )
+
+        if my_bids or opened_cnt:
+            why_bullets.append(
+                f"<b>연간 입찰 · 출점 연계:</b> 올해 '{PERF_SHEET_NAME}' 기준 누적 오픈 실점포는 <b>{opened_cnt}점</b>이며, "
+                f"입찰 원장에 등록된 참여 건은 <b>{len(my_bids)}건</b>(낙찰 {bid_win_cnt} · 진행중 {bid_wait_cnt})입니다."
+            )
+
+        # 맞춤 추천 액션 생성
+        actions = []
+        if imminent_items:
+            im_txt = ", ".join(f"<b>{escape(n)}</b>({escape(m)})" for n, m in imminent_items[:3])
+            extra_im = f" 외 {len(imminent_items) - 3}건" if len(imminent_items) > 3 else ""
+            actions.append(
+                f"<b>오픈 임박 물건 상태 점검:</b> 오픈예상월이 당월·익월로 잡혀 있으나 아직 '추진물건' 단계인 {im_txt}{extra_im}은 "
+                "계약 마무리 일정을 확정하거나 오픈예상월을 현실화해 주세요."
+            )
+        if stale_items:
+            st_txt = ", ".join(f"<b>{escape(n)}</b>({w}주)" for n, w in stale_items[:3])
+            extra_st = f" 외 {len(stale_items) - 3}건" if len(stale_items) > 3 else ""
+            actions.append(
+                f"<b>장기 체류 물건 병목 해소:</b> 6주 이상 추진 단계에 머물러 있는 {st_txt}{extra_st}은 "
+                "임대·수수료 조건 재타진 또는 과감한 드롭(목록 정리) 판단을 권장합니다."
+            )
+        if unchanged_latest_names:
+            uc_txt = ", ".join(f"<b>{escape(n)}</b>" for n in unchanged_latest_names[:3])
+            actions.append(
+                f"<b>진행경과 최신화:</b> 직전 주차와 진행경과 문구가 동일한 물건({uc_txt} 등 {len(unchanged_latest_names)}건)은 "
+                "최근 협의 내용이나 대기 사유를 한 줄이라도 업데이트해 두면 히스토리 관리가 정확해집니다."
+            )
+        if len(new_names) == 0 and len(sorted_wks) >= 2:
+            actions.append(
+                "<b>신규 파이프라인 보충:</b> 최근 조회 구간 내 신규 등록(NEW) 물건이 없습니다. 기존 건 클로징과 함께 초기 검토 물건 유입을 병행해 주세요."
+            )
+        if work_slots == 0 and my_sub_wks:
+            actions.append(
+                "<b>주간 활동계획 기입:</b> 보고서 제출 시 하단 '이번 주 일정(월~금 오전/오후)'도 함께 채워주시면 팀 활동계획 공유와 외근 패턴 분석이 한층 정확해집니다."
+            )
+        if not actions:
+            actions.append(
+                "<b>현재 리듬 유지:</b> 신규 물건 발굴, 진행경과 업데이트, 오픈 일정 관리가 모두 균형 있게 돌아가고 있습니다. "
+                "확정 대기 물건의 계약 전환에만 집중해 주세요."
+            )
+        closing_msg = (
+            "파이프라인 선순환이 잘 유지되고 있습니다 👏"
+            if grade_cls == "good" else
+            ("안정적인 흐름입니다. 위 점검 항목만 가볍게 챙겨주세요 👍" if grade_cls == "ok" else "장기 체류 물건 정리와 경과 업데이트로 파이프라인 밀도를 높여보세요 💡")
+        )
+
+    return {
+        "manager": mgr,
+        "submitted_cur": (cur_code in my_sub_wks),
+        "sub_cnt": len(my_sub_wks),
+        "win_cnt": len(sorted_wks),
+        "total_active": total_active,
+        "prog_cnt": len(prog_own),
+        "done_cnt": len(done_own),
+        "co_cnt": len(co_active),
+        "new_cnt": len(new_names),
+        "update_rate": update_rate,
+        "carry_updated": carry_updated,
+        "carry_total": carry_total,
+        "stale_cnt": len(stale_items),
+        "avg_weeks": avg_weeks,
+        "max_weeks": max_weeks,
+        "field_rate": field_rate,
+        "work_slots": work_slots,
+        "field_slots": field_slots,
+        "top_biz_txt": top_biz_txt,
+        "grade_cls": grade_cls,
+        "grade_tag": grade_tag,
+        "one_line": one_line,
+        "why_bullets": why_bullets,
+        "actions": actions,
+        "closing_msg": closing_msg,
+    }
+
+
+def _member_insight_card_html(info):
+    """이미지4 레이아웃(상단 정량 카드 2+3단 + 하단 ✨ AI 스타일 진단 리포트 박스) HTML을 생성합니다."""
+    upd_val = f"{info['update_rate']:.0f}%" if info["update_rate"] is not None else "신규 기준"
+    upd_sub = (
+        f"이월 {info['carry_total']}건 중 {info['carry_updated']}건 실제 갱신"
+        if info["update_rate"] is not None else "연속 2주 이상 제출 시 전주 대비 자동 산출"
+    )
+    fld_val = f"{info['field_rate']:.0f}%" if info["field_rate"] is not None else "-"
+    fld_sub = (
+        f"기입 일정 {info['work_slots']}칸 중 현장·외근 {info['field_slots']}칸"
+        if info["work_slots"] > 0 else "기입된 주간 일정 슬롯 없음"
+    )
+    co_note = f" · 공동 {info['co_cnt']}건" if info["co_cnt"] else ""
+
+    why_li = "".join(f"<li>{b}</li>" for b in info["why_bullets"])
+    act_li = "".join(f"<li>{a}</li>" for a in info["actions"])
+
+    return (
+        f'<div class="ai-kpi-top">'
+        f'  <div class="ai-kcard"><div class="kl">가동 파이프라인</div>'
+        f'    <div class="kv">{info["total_active"]}건<small>(추진 {info["prog_cnt"]} · 확정/완료 {info["done_cnt"]}{co_note})</small></div>'
+        f'    <div class="ks">주력 상권: {escape(info["top_biz_txt"])} · 제출 {info["sub_cnt"]}/{info["win_cnt"]}주</div></div>'
+        f'  <div class="ai-kcard"><div class="kl">경과 실질 업데이트율</div>'
+        f'    <div class="kv">{upd_val}</div>'
+        f'    <div class="ks">{upd_sub}</div></div>'
+        f'</div>'
+        f'<div class="ai-kpi-bot">'
+        f'  <div class="ai-kcard"><div class="kl">기간 내 신규 발굴</div>'
+        f'    <div class="kv">+{info["new_cnt"]}건</div>'
+        f'    <div class="ks">조회 기간 내 최초 등록(NEW) 물건</div></div>'
+        f'  <div class="ai-kcard"><div class="kl">장기 체류(6주+) 물건</div>'
+        f'    <div class="kv">{info["stale_cnt"]}건</div>'
+        f'    <div class="ks">평균 추진 {info["avg_weeks"]:.1f}주 · 최장 {info["max_weeks"]}주</div></div>'
+        f'  <div class="ai-kcard"><div class="kl">현장·외근 일정 비중</div>'
+        f'    <div class="kv">{fld_val}</div>'
+        f'    <div class="ks">{fld_sub}</div></div>'
+        f'</div>'
+        f'<div class="ai-diag-box">'
+        f'  <div class="ai-diag-title">✨ 업무 패턴 · 파이프라인 진단 — {escape(info["manager"])}</div>'
+        f'  <div class="ai-one-head"><i class="ai-dot {info["grade_cls"]}"></i>한 줄 진단</div>'
+        f'  <div class="ai-one-body">{info["one_line"]}</div>'
+        f'  <div class="ai-sec-h">왜 이 수준인지</div>'
+        f'  <ul class="ai-ul">{why_li}</ul>'
+        f'  <div class="ai-sec-h">맞춤 추천 액션 · 점검 포인트</div>'
+        f'  <ol class="ai-ol">{act_li}</ol>'
+        f'  <div class="ai-close-msg">{escape(info["closing_msg"])}</div>'
+        f'  <div class="ai-foot">최근 {info["win_cnt"]}주 주간업무보고 · 팀 활동계획 · 입찰/출점 원장 데이터 기반 자동 분석 브리핑입니다.</div>'
+        f'</div>'
+    )
+
+
+def _render_weekly_insights(get_gc, D, login_members, team_display_members, records, uid, uname, is_admin, cur_code):
+    """주간 활동 보고 > 4) 업무·파이프라인 분석 탭 (방법 B: 일반 사용자는 본인 브리핑만, 관리자는 팀 전체 비교 + 전 팀원 열람)."""
+    record_names = sorted({r.get("이름", "").strip() for r in records if r.get("이름", "").strip()})
+    all_candidates = (list(login_members) + [n for n in record_names if n not in login_members]) if login_members else record_names
+    managers = [n for n in team_display_members if n in all_candidates] or all_candidates
+    if uname and uname not in managers and not is_admin:
+        managers = [uname] + managers
+
+    all_wks = sorted({r.get("주차코드", "").strip() for r in records if wk_parse(r.get("주차코드", ""))},
+                     key=lambda c: wk_parse(c))
+    if cur_code not in all_wks:
+        all_wks.append(cur_code)
+    all_wks.sort(key=lambda c: wk_parse(c))
+
+    c_who, c_win = st.columns([2.2, 1.8])
+    with c_win:
+        win_label = st.selectbox(
+            "분석 기간 범위",
+            ["최근 4주", "최근 8주", "전체 누적"],
+            index=1,
+            key="wk_ins_win_sel",
+        )
+    if win_label == "최근 4주":
+        target_wks = all_wks[-4:]
+    elif win_label == "최근 8주":
+        target_wks = all_wks[-8:]
+    else:
+        target_wks = all_wks
+
+    try:
+        bid_rows = load_bid_tracker_all(get_gc) if get_gc is not None else []
+    except Exception:
+        bid_rows = []
+
+    if is_admin:
+        with c_who:
+            adm_opts = ["📊 팀 전체 한눈 비교"] + managers
+            picked = st.selectbox("분석 대상 선택 (관리자 전체 열람)", adm_opts, index=0, key="wk_ins_target_sel")
+    else:
+        picked = str(uname or "").strip()
+        with c_who:
+            st.markdown(
+                f'<div style="padding-top:8px;font-size:15px;font-weight:800;color:#1f3a73;">'
+                f'🔒 내 업무 · 파이프라인 셀프 브리핑 ({escape(picked)})</div>'
+                f'<div style="font-size:12px;color:#6b7a99;">본인의 주간보고·일정 데이터는 본인에게만 표시됩니다.</div>',
+                unsafe_allow_html=True,
+            )
+
+    if is_admin and picked == "📊 팀 전체 한눈 비교":
+        if not managers:
+            st.info("표시할 팀원이 없습니다.")
+            return
+        infos = [_analyze_member_work_pattern(m, records, target_wks, cur_code, bid_rows=bid_rows, D=D) for m in managers]
+        st.markdown("##### :material/analytics: 팀원별 파이프라인 · 활동 패턴 비교")
+        comp_rows = []
+        for inf in infos:
+            dot_em = "🟢" if inf["grade_cls"] == "good" else ("🔵" if inf["grade_cls"] == "ok" else "🟡")
+            comp_rows.append({
+                "담당자": inf["manager"],
+                "진단 상태": f"{dot_em} {inf['grade_tag']}",
+                "제출(주)": f"{inf['sub_cnt']}/{inf['win_cnt']}",
+                "가동합계": f"{inf['total_active']}건",
+                "추진중": f"{inf['prog_cnt']}건",
+                "확정·완료": f"{inf['done_cnt']}건",
+                "기간신규": f"+{inf['new_cnt']}건",
+                "경과갱신율": f"{inf['update_rate']:.0f}%" if inf["update_rate"] is not None else "-",
+                "장기(6주+)": f"{inf['stale_cnt']}건",
+                "외근비중": f"{inf['field_rate']:.0f}%" if inf["field_rate"] is not None else "-",
+                "주력 상권": inf["top_biz_txt"],
+            })
+        comp_cols = list(comp_rows[0].keys())
+        st.markdown(_wk_table_html(comp_rows, comp_cols), unsafe_allow_html=True)
+
+        st.divider()
+        sel_detail = st.selectbox("상세 진단 브리핑 바로 보기", managers, index=0, key="wk_ins_team_pick")
+        sel_info = next((x for x in infos if x["manager"] == sel_detail), infos[0])
+        st.markdown(_member_insight_card_html(sel_info), unsafe_allow_html=True)
+    else:
+        if not picked:
+            st.info("로그인 사용자 정보를 확인할 수 없습니다.")
+            return
+        my_info = _analyze_member_work_pattern(picked, records, target_wks, cur_code, bid_rows=bid_rows, D=D)
+        st.markdown(_member_insight_card_html(my_info), unsafe_allow_html=True)
+
+
 def render_weekly(get_gc, D, uid, uname, is_admin):
     cur_code, cur_label = wk_info()
     records = load_weekly_all(get_gc)
 
-    # 팀 현황·팀 활동계획·인쇄는 모든 사용자에게 공개합니다. (관리자 전용으로 남기는 것: 중복 행 정리 등 데이터 정리 기능)
+    # 팀 현황·팀 활동계획·인쇄는 모든 사용자에게 공개하며, 업무·파이프라인 분석은 본인 셀프 조회 + 관리자 전체 조회(방법 B)로 동작합니다.
     login_members = load_login_members(get_gc)
     team_display_members = load_team_display_members(get_gc)
     with st.container(key="lvl2tabs"):
-        t_mine, t_team, t_plan = st.tabs([":material/edit: 내 보고 작성", ":material/groups: 팀 현황",
-                                          ":material/calendar_month: 팀 활동계획"])
+        t_mine, t_team, t_plan, t_ins = st.tabs([
+            ":material/edit: 내 보고 작성",
+            ":material/groups: 팀 현황",
+            ":material/calendar_month: 팀 활동계획",
+            ":material/auto_awesome: 업무·파이프라인 분석",
+        ])
     with t_mine:
         _render_weekly_mine(get_gc, records, uid, uname, cur_code, cur_label,
                             D=D, login_members=login_members, team_display_members=team_display_members)
@@ -5487,6 +6081,8 @@ def render_weekly(get_gc, D, uid, uname, is_admin):
                             is_admin=is_admin, admin_name=uname)
     with t_plan:
         _render_weekly_plan(login_members, team_display_members, records, cur_code, cur_label)
+    with t_ins:
+        _render_weekly_insights(get_gc, D, login_members, team_display_members, records, uid, uname, is_admin, cur_code)
 
 
 # ───────────────────────── 준비 중인 메뉴 (자리만 먼저 만들어 둠) ─────────────────────────
@@ -5535,18 +6131,120 @@ def _sd_map_component_html(points, height=560):
     """
 
 
+MAP_FILE_COLUMNS = [
+    ("구분", "구분", "str"),
+    ("브랜드", "brand", "str"),
+    ("점포명", "name", "str"),
+    ("업종대분류", "biz_major", "str"),
+    ("업종세부", "biz_minor", "str"),
+    ("업종명", "biz_name", "str"),
+    ("면적", "area", "num"),
+    ("주소", "address", "str"),
+    ("일매출", "daily_sales", "num"),
+]
+
+
+def _team_store_latest_daily(D, store_name):
+    """우리팀 오픈점의 최근 연도 누적 기준 일매출(천원)을 계산합니다."""
+    per = (D or {}).get("monthly", {}).get(store_name, {})
+    if not per:
+        return None
+    latest_yr = max(ym[:4] for ym in per.keys())
+    yms = sorted(ym for ym in per.keys() if ym.startswith(latest_yr))
+    s_sum = sum(per[ym]["sales"] for ym in yms if per[ym].get("sales") is not None)
+    d_sum = sum(per[ym]["days"] for ym in yms if per[ym].get("days"))
+    return round(s_sum / d_sum) if d_sum > 0 else None
+
+
+def build_map_export_xlsx_bytes(rows):
+    """특수점 지도 필터링 결과를 새 스프레드시트(.xlsx, 구글시트 바로 열기 호환) 바이트로 생성합니다.
+    열 순서: 구분 | 브랜드 | 점포명 | 업종대분류 | 업종세부 | 업종명 | 면적 | 주소 | 일매출"""
+    headers = [col_title for col_title, _, _ in MAP_FILE_COLUMNS]
+    matrix = []
+    for r in rows:
+        row_vals = []
+        for _, key, kind in MAP_FILE_COLUMNS:
+            v = r.get(key)
+            if v is None or v == "" or (isinstance(v, float) and pd.isna(v)):
+                row_vals.append("")
+            elif kind == "num":
+                try:
+                    fv = float(v)
+                    row_vals.append(int(round(fv)) if abs(fv - round(fv)) < 0.05 else round(fv, 1))
+                except Exception:
+                    row_vals.append(v)
+            else:
+                row_vals.append(str(v))
+        matrix.append(row_vals)
+
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "특수점목록"
+        ws.append(headers)
+
+        head_fill = PatternFill("solid", fgColor="1F3A73")
+        head_font = Font(color="FFFFFF", bold=True, size=10)
+        team_fill = PatternFill("solid", fgColor="F4F8FD")
+        thin = Side(border_style="thin", color="D5DCEA")
+        border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+        for col_i in range(1, len(headers) + 1):
+            c = ws.cell(row=1, column=col_i)
+            c.fill = head_fill
+            c.font = head_font
+            c.alignment = Alignment(horizontal="center", vertical="center")
+            c.border = border
+        ws.row_dimensions[1].height = 24
+
+        for r_i, r_vals in enumerate(matrix, start=2):
+            ws.append(r_vals)
+            is_team = (len(r_vals) > 0 and r_vals[0] == "우리팀 오픈점")
+            for c_i, (col_title, _, kind) in enumerate(MAP_FILE_COLUMNS, start=1):
+                cell = ws.cell(row=r_i, column=c_i)
+                cell.border = border
+                if is_team:
+                    cell.fill = team_fill
+                if kind == "num" and isinstance(cell.value, (int, float)):
+                    cell.number_format = "#,##0"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif col_title in ("점포명", "주소", "업종명"):
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
+                else:
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+        for c_i, h in enumerate(headers, start=1):
+            col_let = get_column_letter(c_i)
+            max_len = max([len(str(h)) * 1.7] + [len(str(r[c_i - 1])) * 1.3 for r in matrix[:250]])
+            ws.column_dimensions[col_let].width = min(max(max_len + 3, 10), 46 if h == "주소" else 28)
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+    except Exception:
+        return _minimal_xlsx_bytes(headers, matrix, sheet_name="특수점목록")
+
+
 def view_store_map(get_gc, D):
     st.markdown(sec_heading("pin", "전국 특수점 지도"), unsafe_allow_html=True)
 
     team_rows = [{
         "구분": "우리팀 오픈점", "name": m["name"], "brand": "GS25",
         "biz_major": m.get("biz_major", ""), "biz_minor": m.get("biz_minor", ""),
+        "biz_name": m.get("biz_name", ""), "area": m.get("area"),
         "address": m.get("address", ""), "lat": m.get("lat"), "lng": m.get("lng"),
-        "daily_sales": None,
+        "daily_sales": _team_store_latest_daily(D, m["name"]),
     } for m in D["masters"]]
     corp_rows = [{
         "구분": "전사 특수점", "name": r["name"], "brand": r.get("brand", "GS25"),
         "biz_major": r.get("biz_major", ""), "biz_minor": r.get("biz_minor", ""),
+        "biz_name": r.get("biz_name", ""), "area": r.get("area"),
         "address": r.get("address", ""), "lat": r.get("lat"), "lng": r.get("lng"),
         "daily_sales": r.get("daily_sales"),
     } for r in load_corp_stores(get_gc)]
@@ -5559,18 +6257,34 @@ def view_store_map(get_gc, D):
     bizs = sorted({r["biz_major"] for r in all_rows if r["biz_major"]})
     brands = sorted({r["brand"] for r in all_rows if r["brand"]})
 
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns([1.4, 1.3, 1.3, 1.3])
     with c1:
         f_kind = st.multiselect("구분", kinds, default=kinds, key="map_f_kind")
     with c2:
         f_biz = st.selectbox("업종대분류", ["전체"] + bizs, key="map_f_biz")
+    sub_bizs = sorted({
+        r["biz_minor"] for r in all_rows
+        if r["biz_minor"] and (f_biz == "전체" or r["biz_major"] == f_biz)
+    })
     with c3:
+        f_sub_biz = st.selectbox("업종세부", ["전체"] + sub_bizs, key="map_f_sub_biz")
+    with c4:
         f_brand = st.multiselect("브랜드", brands, default=brands, key="map_f_brand")
 
-    filtered = [r for r in all_rows
-                if r["구분"] in f_kind
-                and (f_biz == "전체" or r["biz_major"] == f_biz)
-                and (not brands or r["brand"] in f_brand)]
+    q_map = st.text_input(
+        "유사점 빠른 검색 (점포명 · 업종명 · 주소 일부 입력)",
+        key="map_f_search",
+        placeholder="예: 야구장, 기숙사, 서울7, 건국대, 강남구 등",
+    ).strip().lower()
+
+    filtered = [
+        r for r in all_rows
+        if r["구분"] in f_kind
+        and (f_biz == "전체" or r["biz_major"] == f_biz)
+        and (f_sub_biz == "전체" or r["biz_minor"] == f_sub_biz)
+        and (not brands or r["brand"] in f_brand)
+        and (not q_map or any(q_map in str(r.get(k) or "").lower() for k in ("name", "biz_name", "biz_minor", "address")))
+    ]
     st.caption(f"조건에 맞는 점포: {len(filtered)}점 (좌표가 입력된 점포만 지도에 핀으로 표시됩니다)")
 
     pin_rows = [r for r in filtered if r.get("lat") is not None and r.get("lng") is not None]
@@ -5584,20 +6298,46 @@ def view_store_map(get_gc, D):
         st.caption(":material/location_off: 아직 위도/경도가 입력된 점포가 없어서 지도에 찍을 핀이 없습니다. 점포마스터/전사특수점 탭에 위도·경도를 채워 주시면 자동으로 지도에 나타납니다.")
 
     if filtered:
-        with st.expander(f"📋 필터링된 목록 보기 ({len(filtered)}점)", expanded=False):
+        with st.expander(f"📋 필터링된 목록 보기 · 파일 내보내기 ({len(filtered)}점)", expanded=False):
             df = pd.DataFrame([{
-                "구분": r["구분"], "점포명": r["name"], "브랜드": r["brand"],
-                "업종대분류": r["biz_major"], "업종세부": r["biz_minor"], "주소": r["address"],
-                "위도": r["lat"], "경도": r["lng"], "일매출(천원)": r["daily_sales"],
+                "구분": r["구분"],
+                "브랜드": r["brand"],
+                "점포명": r["name"],
+                "업종대분류": r["biz_major"],
+                "업종세부": r["biz_minor"],
+                "업종명": r["biz_name"],
+                "면적": r["area"],
+                "주소": r["address"],
+                "일매출": r["daily_sales"],
             } for r in filtered])
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.dataframe(
+                df,
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "면적": st.column_config.NumberColumn("면적", format="%d"),
+                    "일매출": st.column_config.NumberColumn("일매출", format="%d"),
+                },
+            )
 
-            if st.button(":material/upload_file: 필터링된 목록 구글시트로 내보내기", key="map_export_btn"):
-                try:
-                    n = export_map_rows(get_gc, filtered)
-                    st.success(f"'{MAP_EXPORT_TAB}' 탭에 {n}건을 내보냈습니다.")
-                except Exception as e:
-                    st.error(f"내보내기에 실패했습니다: {e}")
+            dl_col1, dl_col2 = st.columns([2.6, 5.4])
+            dl_tag = datetime.now(KST).strftime("%Y%m%d")
+            with dl_col1:
+                st.download_button(
+                    label=f"📥 필터링된 목록 새 파일로 다운로드 ({len(filtered)}점)",
+                    data=lambda rows_snap=list(filtered): build_map_export_xlsx_bytes(rows_snap),
+                    file_name=f"특수점지도_추출목록_{dl_tag}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    use_container_width=True,
+                    on_click="ignore",
+                    key="map_export_dl_btn",
+                )
+            with dl_col2:
+                st.caption(
+                    "연결된 원본 시트를 건드리지 않고 **별도 파일(.xlsx)**로 즉시 다운로드됩니다. "
+                    "구글 드라이브에 올리면 곧바로 새 구글시트로 열립니다."
+                )
 
 
 # ───────────────────────── 입찰 관리 (누계 원장 · 자동 수식 · 엑셀 추출) ─────────────────────────
@@ -5914,7 +6654,7 @@ BID_EXPORT_COLUMNS = [
 ]
 
 
-def _minimal_xlsx_bytes(headers, rows_matrix):
+def _minimal_xlsx_bytes(headers, rows_matrix, sheet_name="입찰내역"):
     """openpyxl 이 없는 배포 환경에서도 표준 .xlsx 파일을 생성하기 위한 순수 표준 라이브러리 백업 생성기."""
     def _col_letter(n):
         s = ""
@@ -5941,6 +6681,7 @@ def _minimal_xlsx_bytes(headers, rows_matrix):
         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         f'<sheetData>{"".join(sheet_rows)}</sheetData></worksheet>'
     )
+    safe_sheet = escape(str(sheet_name or "목록")[:31])
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml",
@@ -5960,7 +6701,7 @@ def _minimal_xlsx_bytes(headers, rows_matrix):
                     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                     '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
                     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-                    '<sheets><sheet name="입찰내역" sheetId="1" r:id="rId1"/></sheets></workbook>')
+                    f'<sheets><sheet name="{safe_sheet}" sheetId="1" r:id="rId1"/></sheets></workbook>')
         zf.writestr("xl/_rels/workbook.xml.rels",
                     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
