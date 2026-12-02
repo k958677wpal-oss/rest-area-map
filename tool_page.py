@@ -3754,7 +3754,8 @@ def _month_sort_key(label):
 
 
 def _norm_co_managers(val, exclude_name=""):
-    """공동담당자 값을 깔끔한 문자열 리스트(공백·중복·본인 이름 제거)로 정규화합니다."""
+    """공동담당자 값을 깔끔한 문자열 리스트(공백·중복·본인 이름 제거)로 정규화합니다.
+    과거 PyArrow 리스트 단일 셀 대입 버그로 ['이', '정', '권']처럼 한글 1글자씩 쪼개져 저장된 이름도 자동 복원합니다."""
     if val is None:
         return []
     if isinstance(val, str):
@@ -3769,22 +3770,38 @@ def _norm_co_managers(val, exclude_name=""):
             parts = [str(x).strip() for x in val if x is not None and str(x).strip() and str(x).strip() != "<NA>"]
         except TypeError:
             return []
+
+    # 연속된 한글 1글자 조각(예: ['이', '정', '권'])을 원래 이름('이정권')으로 병합 복구
+    merged_parts = []
+    i = 0
+    while i < len(parts):
+        if re.match(r"^[가-힣]$", parts[i]):
+            j = i
+            while j < len(parts) and re.match(r"^[가-힣]$", parts[j]):
+                j += 1
+            if 2 <= (j - i) <= 4:
+                merged_parts.append("".join(parts[i:j]))
+            else:
+                merged_parts.extend(parts[i:j])
+            i = j
+        else:
+            merged_parts.append(parts[i])
+            i += 1
+
     ex = str(exclude_name or "").strip()
     out = []
-    for p in parts:
+    for p in merged_parts:
         if p and p != ex and p not in out:
             out.append(p)
     return out
 
 
 def _list_str_series(values):
-    """빈 DataFrame에서도 MultiselectColumn 이 편집 가능하도록 PyArrow list<string> 타입 Series를 만듭니다."""
+    """MultiselectColumn 용 리스트 Series 생성.
+    Pandas + PyArrow list<string>(ArrowDtype)는 기존 행 셀 수정(df.iat) 시 1개 원소는 글자 단위로 분해되고
+    0개·2개 이상은 ValueError를 일으키므로, 순수 Python list 를 담는 object dtype Series를 사용합니다."""
     cleaned = [_norm_co_managers(v) for v in values]
-    try:
-        import pyarrow as pa
-        return pd.Series(cleaned, dtype=pd.ArrowDtype(pa.list_(pa.string())))
-    except Exception:
-        return pd.Series(cleaned, dtype="object")
+    return pd.Series(cleaned, dtype="object")
 
 
 def _parse_item_json(raw):
@@ -3878,6 +3895,10 @@ def _item_editor(editor_key, own_seed_key, other_seed_key, allowed_statuses, sta
         st.warning(co_warn_msg)
 
     seed_df = st.session_state[own_seed_key]
+    if include_co and "공동담당자" in seed_df.columns and not pd.api.types.is_object_dtype(seed_df["공동담당자"].dtype):
+        seed_df = seed_df.copy()
+        seed_df["공동담당자"] = _list_str_series(seed_df["공동담당자"].tolist())
+        st.session_state[own_seed_key] = seed_df
     ed_cols = PROG_EDITOR_COLS if include_co else DONE_EDITOR_COLS
     cfg = {
         "상태": st.column_config.SelectboxColumn("상태", options=status_options, required=True, width="small"),
