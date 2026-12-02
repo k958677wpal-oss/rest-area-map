@@ -1418,21 +1418,31 @@ table.wk-tbl td.wk-empty { color: #aab4ca; padding: 16px; }
 .subm-card .sb-v.ok { color: #0b9a6a; }
 .subm-card .sb-v.no { color: #d0143c; }
 .subm-card .sb-s { font-size: 11px; color: #8591ab; margin-top: 2px; }
-/* 자료실 (구글 드라이브 연동) */
-div[class*="st-key-lib_pills_"] [data-testid="stWidgetLabel"] { display: none !important; }
-div[class*="st-key-lib_pills_"] [role="radiogroup"] {
+/* 자료실 및 주간 일정 스위치 알약 라디오 */
+div[class*="st-key-lib_pills_"] [data-testid="stWidgetLabel"],
+div[class*="st-key-wk_sched_pills"] [data-testid="stWidgetLabel"] { display: none !important; }
+div[class*="st-key-lib_pills_"] [role="radiogroup"],
+div[class*="st-key-wk_sched_pills"] [role="radiogroup"] {
     display: flex !important; flex-direction: row !important; flex-wrap: wrap !important; gap: 6px !important;
     align-items: center; background: #eef2fa; padding: 5px; border-radius: 12px; width: fit-content; }
-div[class*="st-key-lib_pills_"] [role="radiogroup"] > label {
+div[class*="st-key-lib_pills_"] [role="radiogroup"] > label,
+div[class*="st-key-wk_sched_pills"] [role="radiogroup"] > label {
     margin: 0 !important; height: 34px; padding: 0 16px !important; border-radius: 9px; cursor: pointer;
     display: flex !important; align-items: center; justify-content: center; background: transparent; }
-div[class*="st-key-lib_pills_"] [role="radiogroup"] > label > div:first-child { display: none !important; }
-div[class*="st-key-lib_pills_"] [role="radiogroup"] > label p {
-    font-size: 14px !important; font-weight: 700 !important; color: #55648a !important; margin: 0 !important; white-space: nowrap; }
-div[class*="st-key-lib_pills_"] [role="radiogroup"] > label:hover { background: #dfe7f6; }
-div[class*="st-key-lib_pills_"] [role="radiogroup"] > label:has(input:checked) {
+div[class*="st-key-lib_pills_"] [role="radiogroup"] > label > div:first-child,
+div[class*="st-key-wk_sched_pills"] [role="radiogroup"] > label > div:first-child { display: none !important; }
+div[class*="st-key-lib_pills_"] [role="radiogroup"] > label p,
+div[class*="st-key-wk_sched_pills"] [role="radiogroup"] > label p {
+    font-size: 13.5px !important; font-weight: 700 !important; color: #55648a !important; margin: 0 !important; white-space: nowrap; }
+div[class*="st-key-lib_pills_"] [role="radiogroup"] > label:hover,
+div[class*="st-key-wk_sched_pills"] [role="radiogroup"] > label:hover { background: #dfe7f6; }
+div[class*="st-key-lib_pills_"] [role="radiogroup"] > label:has(input:checked),
+div[class*="st-key-wk_sched_pills"] [role="radiogroup"] > label:has(input:checked) {
     background: #2c4a8a !important; box-shadow: 0 2px 6px rgba(31,58,115,.22); }
-div[class*="st-key-lib_pills_"] [role="radiogroup"] > label:has(input:checked) p { color: #ffffff !important; }
+div[class*="st-key-lib_pills_"] [role="radiogroup"] > label:has(input:checked) p,
+div[class*="st-key-wk_sched_pills"] [role="radiogroup"] > label:has(input:checked) p { color: #ffffff !important; }
+table.wk-tbl td.wk-day .wk-day-dt { display: block; font-size: 11px; font-weight: 600; color: #6b7a99; margin-top: 2px; }
+.wk-hist-ic { display: inline-block; vertical-align: -2px; margin-left: 3px; color: #7d8aa8; }
 .st-key-lib_bulkbar { background: linear-gradient(90deg, #eef3fc, #f8faff); border: 1px solid #d5dcea;
     border-radius: 12px; padding: 10px 16px !important; margin: 4px 0 8px; }
 .st-key-lib_bulkbar [data-testid="stHorizontalBlock"] { align-items: center !important; }
@@ -3002,8 +3012,11 @@ def _default_month_open_lines(get_gc, D, report_dt):
         try:
             w_recs = load_weekly_all(get_gc)
             cur_code, _ = wk_info()
-            cand_weeks = sorted({r.get("주차코드", "").strip() for r in w_recs if wk_parse(r.get("주차코드", ""))},
-                                key=lambda c: wk_parse(c), reverse=True)
+            cand_weeks = sorted(
+                {r.get("주차코드", "").strip() for r in w_recs
+                 if r.get("유형") == "추진물건" and wk_parse(r.get("주차코드", ""))},
+                key=lambda c: wk_parse(c), reverse=True,
+            )
             latest_wk = cand_weeks[0] if cand_weeks else cur_code
             for r in w_recs:
                 if r.get("유형") == "추진물건" and r.get("주차코드", "").strip() == latest_wk and r.get("상태") in ("오픈확정", "계약완료"):
@@ -4085,6 +4098,56 @@ def wk_label_from_code(code):
     return f"{y}년 {mth}월 {w}주차 ({start_dt.strftime('%m/%d')}~{end_dt.strftime('%m/%d')})"
 
 
+def wk_plan_monday(code):
+    """활동계획(월~금) 기준 해당 주차코드의 월요일 날짜를 반환합니다.
+    - 2026-12-1 이후: 주간업무보고 시작일(화요일) 하루 전 월요일(= 같은 금요일을 공유하는 달력 월요일)
+    - 2026-11-5 이전 과거 주차: 기존 월요일 그대로 반환"""
+    norm_c = _norm_week_code(code)
+    p = wk_parse(norm_c)
+    start_dt = wk_monday(norm_c)
+    if not p or not start_dt:
+        return None
+    if (p[0], p[1]) < (2026, 12):
+        return start_dt
+    return start_dt - _dt.timedelta(days=1)
+
+
+def wk_plan_label_from_code(code, with_dow=False):
+    """활동계획(월~금) 기준 주차 표시 문자열을 반환합니다 (예: '2026년 12월 2주차 (12/07~12/11)')."""
+    norm_c = _norm_week_code(code)
+    p = wk_parse(norm_c)
+    mon_dt = wk_plan_monday(norm_c)
+    if not p or not mon_dt:
+        return code
+    y, mth, w = p
+    fri_dt = mon_dt + _dt.timedelta(days=4)
+    if with_dow:
+        return f"{y}년 {mth}월 {w}주차 ({mon_dt.strftime('%m/%d')} 월 ~ {fri_dt.strftime('%m/%d')} 금)"
+    return f"{y}년 {mth}월 {w}주차 ({mon_dt.strftime('%m/%d')}~{fri_dt.strftime('%m/%d')})"
+
+
+def wk_plan_info(target_date=None):
+    """달력 기준(월요일~일요일) 오늘이 속한 주의 활동계획 (주차코드, 주차표시)를 반환합니다.
+    금~월요일에 제출한 돌아오는 주(월~금) 활동계획이 월요일 당일부터 일요일까지 '팀 활동계획' 기본 화면에 고정됩니다."""
+    if target_date is None:
+        target_date = datetime.now(KST).date()
+    cal_monday = target_date - _dt.timedelta(days=target_date.weekday())
+    if cal_monday < _TUE_MON_CUTOVER:
+        code, _ = wk_info(cal_monday)
+    else:
+        cal_friday = cal_monday + _dt.timedelta(days=4)
+        code, _ = wk_info(cal_friday)
+    return code, wk_plan_label_from_code(code)
+
+
+def wk_plan_day_dates(code):
+    """해당 활동계획 주차의 요일별 날짜 사전({'월': '12/07', ..., '금': '12/11'})을 반환합니다."""
+    mon_dt = wk_plan_monday(code)
+    if not mon_dt:
+        return {}
+    return {d: (mon_dt + _dt.timedelta(days=i)).strftime("%m/%d") for i, d in enumerate(SCHEDULE_DAYS)}
+
+
 def wk_short_label(label):
     # "2026년 12월 1주차 (12/01~12/07)" -> "2026년 12월 1주차"  (연/월을 남겨야 연도 넘어갈 때도 정돈되어 보임)
     s = str(label)
@@ -4595,7 +4658,10 @@ def _weekly_status_banner(submitted_at):
 def _render_weekly_mine(get_gc, records, uid, uname, cur_code, cur_label,
                         D=None, login_members=None, team_display_members=None):
     st.markdown(f"**작성 주차: {cur_label}**")
-    st.caption(":material/schedule: 주간보고 기준: **매주 화요일 ~ 차주 월요일** (월요일 출근 후 회의 전·당일 제출 시에도 이번 주 정상 제출로 반영됩니다)")
+    st.caption(
+        ":material/schedule: **주간업무보고**: 매주 화요일 ~ 차주 월요일 마감  |  "
+        "**주간 활동계획**: 돌아오는 월~금 일정을 함께 적어 **아래 제출 버튼 한 번**으로 동시 제출합니다."
+    )
     submitted_at = weekly_submitted_at(records, uid, cur_code)
     _weekly_status_banner(submitted_at)
 
@@ -4710,22 +4776,128 @@ def _render_weekly_mine(get_gc, records, uid, uname, cur_code, cur_label,
                  label_visibility="collapsed", height=100)
 
     st.markdown("---")
-    st.markdown("##### :material/calendar_month: 이번 주 일정 (월~금 오전/오후)")
-    sched_key = f"wk_sched_{cur_code}_{uid}"
-    if sched_key not in st.session_state:
-        st.session_state[sched_key] = weekly_schedule_of_week(records, uid, cur_code)
+    st.markdown("##### :material/calendar_month: 주간 활동계획 (월~금 오전/오후)")
+
+    # 방안 1 + 방안 3(요일별 자동 포커스 스위치):
+    # - 주간업무보고(cur_code, 화~월)와 짝이 되는 미래 활동계획은 마감 월요일부터 시작하는 upcoming_sched_code(월~금)입니다.
+    # - 금·토·일·월요일(보고 작성 시점)에는 자동으로 돌아오는/이번 주(upcoming_sched_code)에 맞춰지고,
+    # - 화·수·목요일(주중 접속)에는 진행 중인 이번 주 일정(ongoing_sched_code)이 비어 있으면 이번 주를 먼저 보여주고,
+    #   이미 제출되어 있으면 다가오는 차주 계획 기본 + 스위치 하나로 이번 주 일정 수정이 가능하도록 지원합니다.
+    ongoing_sched_code = cur_code
+    upcoming_sched_code = wk_next(cur_code) or cur_code
+    orig_ongoing = weekly_schedule_of_week(records, uid, ongoing_sched_code)
+    orig_upcoming = weekly_schedule_of_week(records, uid, upcoming_sched_code)
+    has_ongoing = any(str(v).strip() for v in orig_ongoing.values())
+    has_upcoming = any(str(v).strip() for v in orig_upcoming.values())
+
+    for c_cand, orig_map in ((ongoing_sched_code, orig_ongoing), (upcoming_sched_code, orig_upcoming)):
+        s_dict_key = f"wk_sched_{c_cand}_{uid}"
+        if s_dict_key not in st.session_state:
+            st.session_state[s_dict_key] = dict(orig_map)
+        for d in SCHEDULE_DAYS:
+            for half in SCHEDULE_HALVES:
+                slot = f"{d}{half}"
+                w_key = f"{s_dict_key}_{slot}"
+                if w_key in st.session_state:
+                    st.session_state[s_dict_key][slot] = st.session_state[w_key]
+
+    today_dt = datetime.now(KST).date()
+    wd = today_dt.weekday()  # 0=월, 1=화, 2=수, 3=목, 4=금, 5=토, 6=일
+    ong_mon = wk_plan_monday(ongoing_sched_code)
+    upc_mon = wk_plan_monday(upcoming_sched_code)
+    ong_rng = f"{ong_mon.strftime('%m/%d')}~{(ong_mon + _dt.timedelta(days=4)).strftime('%m/%d')}" if ong_mon else ongoing_sched_code
+    upc_rng = f"{upc_mon.strftime('%m/%d')}~{(upc_mon + _dt.timedelta(days=4)).strftime('%m/%d')}" if upc_mon else upcoming_sched_code
+
+    if wd == 0:  # 월요일: upcoming_sched_code 가 곧 오늘 시작하는 '이번 주(월~금)' 일정
+        sched_opts = [upcoming_sched_code, ongoing_sched_code] if upcoming_sched_code != ongoing_sched_code else [upcoming_sched_code]
+        default_sched_code = upcoming_sched_code
+        sched_opt_labels = {
+            upcoming_sched_code: f"이번 주 활동계획 ({upc_rng} 월~금)" + (" · 입력됨" if has_upcoming else ""),
+            ongoing_sched_code: f"지난주 일정 보완 ({ong_rng})" + (" · 입력됨" if has_ongoing else ""),
+        }
+    elif wd in (4, 5, 6):  # 금·토·일요일: 월요일 회의용 '다가오는 주(월~금)' 일정이 기본
+        sched_opts = [upcoming_sched_code, ongoing_sched_code] if upcoming_sched_code != ongoing_sched_code else [upcoming_sched_code]
+        default_sched_code = upcoming_sched_code
+        sched_opt_labels = {
+            upcoming_sched_code: f"다가오는 주 활동계획 ({upc_rng} 월~금)" + (" · 입력됨" if has_upcoming else ""),
+            ongoing_sched_code: f"이번 주 일정 수정 ({ong_rng})" + (" · 입력됨" if has_ongoing else ""),
+        }
+    else:  # 화·수·목요일: 이번 주 일정 미입력 시 이번 주 우선, 이미 입력했으면 차주 기본 + 이번 주 수정 스위치
+        sched_opts = [ongoing_sched_code, upcoming_sched_code] if upcoming_sched_code != ongoing_sched_code else [ongoing_sched_code]
+        default_sched_code = ongoing_sched_code if not has_ongoing else upcoming_sched_code
+        sched_opt_labels = {
+            ongoing_sched_code: f"진행 중인 이번 주 일정 ({ong_rng} 월~금)" + (" · 입력됨" if has_ongoing else " · 미입력"),
+            upcoming_sched_code: f"다가오는 차주 활동계획 ({upc_rng})" + (" · 입력됨" if has_upcoming else ""),
+        }
+
+    pill_state_key = f"wk_sched_target_{cur_code}_{uid}"
+    if pill_state_key not in st.session_state or st.session_state[pill_state_key] not in sched_opts:
+        st.session_state[pill_state_key] = default_sched_code
+
+    if len(sched_opts) > 1:
+        sh_c1, sh_c2 = st.columns([4.3, 1.3])
+        with sh_c1:
+            with st.container(key="wk_sched_pills"):
+                sel_sched_code = st.radio(
+                    "작성할 일정 주차",
+                    sched_opts,
+                    format_func=lambda c: sched_opt_labels.get(c, c),
+                    horizontal=True,
+                    key=pill_state_key,
+                    label_visibility="collapsed",
+                )
+        with sh_c2:
+            quick_sched_clicked = False
+            if sel_sched_code == ongoing_sched_code:
+                quick_sched_clicked = st.button(
+                    "일정만 바로 저장",
+                    icon=":material/event_available:",
+                    key=f"wk_qsave_sched_{sel_sched_code}_{uid}",
+                    use_container_width=True,
+                    help="주중 외근·미팅이 바뀌었을 때 다음 주 업무보고 제출 없이 이 주간 일정표만 즉시 반영합니다. "
+                         "(아래 '이번 주 보고 제출하기'를 눌러도 함께 저장됩니다)",
+                )
+    else:
+        sel_sched_code = sched_opts[0]
+        quick_sched_clicked = False
+
+    sel_plan_label = wk_plan_label_from_code(sel_sched_code, with_dow=True)
+    if sel_sched_code == upcoming_sched_code:
+        st.caption(
+            f":material/event_upcoming: 현재 입력 대상: **{sel_plan_label}** — "
+            "아래 **이번 주 보고 제출하기** 버튼을 누르면 위 주간업무보고와 이 활동계획이 한 번에 제출됩니다."
+        )
+    else:
+        st.caption(
+            f":material/edit_calendar: 현재 입력 대상: **{sel_plan_label}** — "
+            "주중 변경된 일정을 고친 뒤 우측 상단 **일정만 바로 저장** 또는 아래 **이번 주 보고 제출하기**를 눌러주세요."
+        )
+
+    sched_key = f"wk_sched_{sel_sched_code}_{uid}"
     sched = st.session_state[sched_key]
-    prev_sched = weekly_schedule_of_week(records, uid, wk_prev(cur_code))
+    prev_sched = weekly_schedule_of_week(records, uid, wk_prev(sel_sched_code))
+    day_dates = wk_plan_day_dates(sel_sched_code)
     for d in SCHEDULE_DAYS:
+        d_mmdd = day_dates.get(d, "")
+        d_lbl_prefix = f"{d}요일 ({d_mmdd})" if d_mmdd else f"{d}요일"
         c1, c2 = st.columns(2)
         for half, col in zip(SCHEDULE_HALVES, (c1, c2)):
             slot = f"{d}{half}"
             with col:
-                val = st.text_input(f"{d}요일 {half}", value=sched.get(slot, ""), key=f"{sched_key}_{slot}",
-                                    placeholder=f"{d} {half} 일정")
+                val = st.text_input(
+                    f"{d_lbl_prefix} {half}",
+                    value=sched.get(slot, ""),
+                    key=f"{sched_key}_{slot}",
+                    placeholder=f"{d_lbl_prefix} {half} 일정",
+                )
                 sched[slot] = val
                 if val and prev_sched.get(slot, "").strip() == val.strip():
-                    st.caption(":material/history: 지난주와 동일")
+                    st.caption(":material/history: 직전 주와 동일")
+
+    if quick_sched_clicked:
+        weekly_upsert_schedule(get_gc, sel_sched_code, wk_plan_label_from_code(sel_sched_code), uid, uname, sched)
+        st.toast(f"활동계획({wk_plan_label_from_code(sel_sched_code)}) 저장 완료!", icon=":material/check_circle:")
+        st.rerun()
 
     st.markdown("---")
     submit_clicked = st.button("이번 주 보고 제출하기", type="primary", icon=":material/send:",
@@ -4749,12 +4921,24 @@ def _render_weekly_mine(get_gc, records, uid, uname, cur_code, cur_label,
         note_val = st.session_state.get(note_key, "").strip()
         if note_val:
             weekly_append_note(get_gc, cur_code, cur_label, uid, uname, note_val)
-        if any(v.strip() for v in sched.values()):
-            weekly_upsert_schedule(get_gc, cur_code, cur_label, uid, uname, sched)
+
+        # 선택된 활동계획 주차 저장 (+ 다른 탭 일정도 이번 세션에서 수정한 내역이 있으면 함께 반영)
+        orig_by_code = {ongoing_sched_code: orig_ongoing, upcoming_sched_code: orig_upcoming}
+        saved_sched_codes = []
+        for idx_c, c_cand in enumerate([sel_sched_code] + [c for c in sched_opts if c != sel_sched_code]):
+            cand_map = st.session_state.get(f"wk_sched_{c_cand}_{uid}", {})
+            orig_map = orig_by_code.get(c_cand, {})
+            has_any_val = any(str(v).strip() for v in cand_map.values())
+            is_modified = (cand_map != orig_map)
+            if (idx_c == 0 and (has_any_val or (orig_map and is_modified))) or (idx_c > 0 and is_modified and (has_any_val or orig_map)):
+                weekly_upsert_schedule(get_gc, c_cand, wk_plan_label_from_code(c_cand), uid, uname, cand_map)
+                saved_sched_codes.append(c_cand)
+
         now = weekly_mark_submitted(get_gc, cur_code, cur_label, uid, uname)
-        st.session_state[f"wk_just_submitted_{cur_code}_{uid}"] = now
-        submit_feedback.success(f":material/check_circle: 제출되었습니다! ({now})")
-        st.toast(f"이번 주 보고 제출 완료! ({now})", icon=":material/check_circle:")
+        sched_done_lbl = wk_plan_label_from_code(saved_sched_codes[0]) if saved_sched_codes else wk_plan_label_from_code(sel_sched_code)
+        st.session_state[f"wk_just_submitted_{cur_code}_{uid}"] = f"{now} · 활동계획: {sched_done_lbl}"
+        submit_feedback.success(f":material/check_circle: 제출되었습니다! ({now} · 활동계획: {sched_done_lbl})")
+        st.toast(f"이번 주 보고 및 활동계획 제출 완료! ({now})", icon=":material/check_circle:")
         st.rerun()
     else:
         just_at = st.session_state.pop(f"wk_just_submitted_{cur_code}_{uid}", None)
@@ -4895,23 +5079,31 @@ def _wk_table_html(rows, cols, status_col=None, wrap_cols=()):
     return "".join(out)
 
 
-def _wk_schedule_table_html(days, halves, managers, sched_by_mgr, prev_sched_by_name):
+def _wk_schedule_table_html(days, halves, managers, sched_by_mgr, prev_sched_by_name, day_dates=None):
     """담당자별 주간 일정 표. 요일 칸은 오전/오후 두 줄을 rowspan으로 병합해서 '월요일'이 두 번 반복되지 않게 합니다."""
+    hist_svg = (
+        '<span class="wk-hist-ic" title="직전 주와 동일한 일정">'
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'
+        '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></span>'
+    )
+    day_dates = day_dates or {}
     out = ['<div class="wk-tbl-wrap"><table class="wk-tbl"><thead><tr><th>요일</th><th>구분</th>']
     out += [f"<th>{escape(m)}</th>" for m in managers]
     out.append("</tr></thead><tbody>")
     for d in days:
+        dt_sub = f'<span class="wk-day-dt">({escape(day_dates[d])})</span>' if day_dates.get(d) else ""
         for hi, half in enumerate(halves):
             slot = f"{d}{half}"
             out.append("<tr>")
             if hi == 0:
-                out.append(f'<td class="wk-day" rowspan="{len(halves)}">{escape(d)}요일</td>')
+                out.append(f'<td class="wk-day" rowspan="{len(halves)}">{escape(d)}요일{dt_sub}</td>')
             out.append(f"<td>{escape(half)}</td>")
             for mgr in managers:
                 v = sched_by_mgr.get(mgr, {}).get(slot, "").strip()
                 prev_v = prev_sched_by_name.get(mgr, {}).get(slot, "").strip()
                 if v and prev_v == v:
-                    cell = f'{escape(v)} <span title="지난주와 동일">:material/history:</span>'
+                    cell = f"{escape(v)}{hist_svg}"
                 else:
                     cell = escape(v) if v else "-"
                 out.append(f"<td>{cell}</td>")
@@ -5392,20 +5584,31 @@ def _render_weekly_team(get_gc, D, login_members, team_display_members, records,
         st.info("표시할 담당자가 없습니다. '사용자 명단' 시트의 '팀현황표시' 열을 확인해 주세요.")
         return
 
-    weeks = sorted({r.get("주차코드", "").strip() for r in records if wk_parse(r.get("주차코드", ""))},
-                   key=lambda c: wk_parse(c), reverse=True)
+    # 차주 활동계획(유형='일정')이 금~월요일에 먼저 등록되더라도 '팀 현황'은 주간업무보고 주차만 기준으로 모읍니다.
+    weeks = sorted(
+        {r.get("주차코드", "").strip() for r in records
+         if r.get("유형") != "일정" and wk_parse(r.get("주차코드", ""))},
+        key=lambda c: wk_parse(c), reverse=True,
+    )
     if cur_code not in weeks:
-        weeks = [cur_code] + weeks
+        weeks = sorted(set(weeks) | {cur_code}, key=lambda c: wk_parse(c) or (0, 0, 0), reverse=True)
 
     label_of = {}
     for r in records:
+        if r.get("유형") == "일정":
+            continue
         c = r.get("주차코드", "").strip()
         if c and c not in label_of:
             label_of[c] = r.get("주차표시", c)
-    label_of.setdefault(cur_code, cur_label)
+    label_of[cur_code] = cur_label
 
-    sel = st.selectbox("조회 주차", weeks, format_func=lambda c: wk_short_label(label_of.get(c, c)), key="wk_team_week")
-    st.caption(f":material/event: {label_of.get(sel, sel)}")
+    team_wk_key = "wk_team_week"
+    if team_wk_key not in st.session_state or st.session_state[team_wk_key] not in weeks:
+        st.session_state[team_wk_key] = cur_code
+    sel = st.selectbox("조회 주차", weeks,
+                       format_func=lambda c: wk_short_label(label_of.get(c) or wk_label_from_code(c)),
+                       key=team_wk_key)
+    st.caption(f":material/event: {label_of.get(sel) or wk_label_from_code(sel)}")
 
     st.markdown("##### :material/check_circle: 제출 현황")
     if managers:
@@ -5530,7 +5733,8 @@ def _render_weekly_team(get_gc, D, login_members, team_display_members, records,
 
 
 def _render_weekly_plan(login_members, team_display_members, records, cur_code, cur_label):
-    """'팀 활동계획' 탭: 담당자별 주간 일정만 따로 떼어서 보여줍니다(추진물건 표가 길어져도 일정은 바로 보임)."""
+    """'팀 활동계획' 탭: 달력 기준(월요일~일요일) 진행 중인 주의 활동계획(월~금)을 기본으로 보여줍니다.
+    금~월요일에 제출한 활동계획이 월요일 당일부터 금·일요일까지 한 주 내내 바뀌지 않고 그대로 유지됩니다."""
     record_names = sorted({r.get("이름", "").strip() for r in records if r.get("이름", "").strip()})
     if login_members:
         all_candidates = list(login_members) + [n for n in record_names if n not in login_members]
@@ -5541,36 +5745,27 @@ def _render_weekly_plan(login_members, team_display_members, records, cur_code, 
         st.info("표시할 담당자가 없습니다. '사용자 명단' 시트의 '팀현황표시' 열을 확인해 주세요.")
         return
 
-    weeks = sorted({r.get("주차코드", "").strip() for r in records if wk_parse(r.get("주차코드", ""))},
-                   key=lambda c: wk_parse(c), reverse=True)
-    if cur_code not in weeks:
-        weeks = [cur_code] + weeks
-    label_of = {}
-    for r in records:
-        c = r.get("주차코드", "").strip()
-        if c and c not in label_of:
-            label_of[c] = r.get("주차표시", c)
-    label_of.setdefault(cur_code, cur_label)
+    plan_cur_code, _ = wk_plan_info()
+    weeks = sorted(
+        {r.get("주차코드", "").strip() for r in records if wk_parse(r.get("주차코드", ""))} | {plan_cur_code},
+        key=lambda c: wk_parse(c) or (0, 0, 0), reverse=True,
+    )
 
-    # '이전 주 / 다음 주' 버튼은 (휴게소 데이터허브의 주차별 활동 대시보드와 같은 방식으로) 보고가 없는
-    # 주차로도 자유롭게 이동할 수 있어야 하므로, 버튼으로 옮겨간 주차가 실제 보고 목록(weeks)에 없으면
-    # 그 주차도 선택지에 임시로 끼워 넣어 줍니다(그래야 선택 칸이 '값이 목록에 없다'는 오류 없이 그대로 보여줌).
+    # '이전 주 / 다음 주' 버튼으로 보고가 없는 주차로도 자유롭게 이동할 수 있도록 선택지에 포함합니다.
     nav_key = "wk_plan_week"
-    if nav_key in st.session_state and st.session_state[nav_key] not in weeks:
+    if nav_key not in st.session_state:
+        st.session_state[nav_key] = plan_cur_code
+    elif st.session_state[nav_key] not in weeks:
         weeks = sorted(set(weeks) | {st.session_state[nav_key]},
                        key=lambda c: wk_parse(c) or (0, 0, 0), reverse=True)
 
-    st.caption("조회 주차")
+    st.caption("조회 주차 (달력 월~금 기준)")
     c_prev, c_sel, c_next = st.columns([1, 4, 1])
     with c_sel:
         sel = st.selectbox("조회 주차", weeks,
-                            format_func=lambda c: wk_short_label(label_of.get(c) or wk_label_from_code(c)),
+                            format_func=lambda c: wk_plan_label_from_code(c),
                             key=nav_key, label_visibility="collapsed")
 
-    # 이전주/다음주 버튼: st.session_state[nav_key] 를 'if st.button(...):' 안에서 직접 덮어쓰면,
-    # 바로 위 selectbox(같은 key)가 이미 그려진 뒤라 스트림릿이 '위젯이 이미 그려진 뒤에는 그 세션 값을
-    # 못 바꾼다'며 오류를 냅니다(데이터 유무와는 무관한 문제). on_click 콜백은 화면을 다시 그리기 '전에'
-    # 실행되므로 이 문제가 생기지 않습니다 - 담당자 필터 알약(pill_select)에서 이미 쓰고 있는 방식과 동일.
     def _goto_week(code):
         st.session_state[nav_key] = code
 
@@ -5580,7 +5775,7 @@ def _render_weekly_plan(login_members, team_display_members, records, cur_code, 
     with c_next:
         st.button("다음 주 ▶", key="wk_plan_next", use_container_width=True,
                   on_click=_goto_week, args=(wk_next(sel),))
-    st.caption(f":material/event: {label_of.get(sel) or wk_label_from_code(sel)}")
+    st.caption(f":material/event: 활동계획 기간: **{wk_plan_label_from_code(sel, with_dow=True)}**")
 
     prev_code = wk_prev(sel)
     prev_sched_by_name = {}
@@ -5600,9 +5795,14 @@ def _render_weekly_plan(login_members, team_display_members, records, cur_code, 
         except Exception:
             sched_by_mgr[mgr] = {}
     st.markdown("##### :material/calendar_month: 담당자별 주간 일정")
-    st.markdown(_wk_schedule_table_html(SCHEDULE_DAYS, SCHEDULE_HALVES, managers, sched_by_mgr, prev_sched_by_name),
-                unsafe_allow_html=True)
-    st.caption(":material/history: = 지난주와 동일한 일정")
+    st.markdown(
+        _wk_schedule_table_html(
+            SCHEDULE_DAYS, SCHEDULE_HALVES, managers, sched_by_mgr, prev_sched_by_name,
+            day_dates=wk_plan_day_dates(sel),
+        ),
+        unsafe_allow_html=True,
+    )
+    st.caption(":material/history: = 직전 주와 동일한 일정")
 
 
 _INS_LEAVE_KWS = ("휴가", "연차", "반차", "휴무", "공가", "병가", "검진")
@@ -5811,10 +6011,11 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
     avg_weeks = (sum(weeks_list) / len(weeks_list)) if weeks_list else 0.0
     max_weeks = max(weeks_list) if weeks_list else 0
 
-    # 주간 일정(팀 활동계획) 슬롯 패턴 분석
+    # 주간 일정(팀 활동계획) 슬롯 패턴 분석 (마감 주간업무보고와 함께 제출되는 차주 활동계획 주차까지 포함)
+    sched_wk_set = wk_set | {wk_next(w) for w in wk_set if wk_next(w)}
     sched_rows = [
         r for r in records
-        if r.get("유형") == "일정" and r.get("이름", "").strip() == mgr and r.get("주차코드", "").strip() in wk_set
+        if r.get("유형") == "일정" and r.get("이름", "").strip() == mgr and r.get("주차코드", "").strip() in sched_wk_set
     ]
     field_slots, office_slots, leave_slots = 0, 0, 0
     sched_keywords = {}
@@ -5981,7 +6182,7 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
             )
         if work_slots == 0 and my_sub_wks:
             actions.append(
-                "<b>주간 활동계획 기입:</b> 보고서 제출 시 하단 '이번 주 일정(월~금 오전/오후)'도 함께 채워주시면 팀 활동계획 공유와 외근 패턴 분석이 한층 정확해집니다."
+                "<b>주간 활동계획 기입:</b> 보고서 제출 시 하단 '주간 활동계획(월~금 오전/오후)'도 함께 채워주시면 팀 활동계획 공유와 외근 패턴 분석이 한층 정확해집니다."
             )
         if not actions:
             actions.append(
@@ -6082,8 +6283,12 @@ def _render_weekly_insights(get_gc, D, login_members, team_display_members, reco
     if uname and uname not in managers and not is_admin:
         managers = [uname] + managers
 
-    all_wks = sorted({r.get("주차코드", "").strip() for r in records if wk_parse(r.get("주차코드", ""))},
-                     key=lambda c: wk_parse(c))
+    cur_key = wk_parse(cur_code) or (9999, 99, 99)
+    all_wks = sorted(
+        {r.get("주차코드", "").strip() for r in records
+         if r.get("유형") != "일정" and wk_parse(r.get("주차코드", "")) and wk_parse(r.get("주차코드", "")) <= cur_key},
+        key=lambda c: wk_parse(c),
+    )
     if cur_code not in all_wks:
         all_wks.append(cur_code)
     all_wks.sort(key=lambda c: wk_parse(c))
