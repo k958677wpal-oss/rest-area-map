@@ -1560,7 +1560,7 @@ table.wk-tbl td.wk-num { white-space: nowrap; }
 .st-key-bid_export_bar [data-testid="stHorizontalBlock"] { align-items: center !important; }
 .bid-comp-chip { display: inline-block; font-size: 11px; font-weight: 700; color: #3a4a6b; background: #eef2fa;
     border-radius: 6px; padding: 1px 6px; margin: 1px 2px; white-space: nowrap; }
-/* 주간보고 > 업무·파이프라인 AI 진단 카드 (이미지4 스타일) */
+/* 주간보고 > 업무·추진물건 AI 진단 카드 */
 .ai-kpi-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 8px 0 12px; }
 .ai-kpi-bot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 14px; }
 @media (max-width: 860px) { .ai-kpi-top, .ai-kpi-bot { grid-template-columns: minmax(0, 1fr); } }
@@ -3065,8 +3065,134 @@ def _default_month_open_lines(get_gc, D, report_dt):
     return lines
 
 
-def _daily_report_export_html(report_title_date, year_short, end_month_num, team_summary_rows, store_detail_rows, recent_items):
-    """임원 일일보고용 2페이지 HTML (원클릭 PNG 클립보드 복사 · PNG 파일 저장 · A4 가로 PDF 인쇄 지원)."""
+def _build_daily_schedule_report_data(get_gc, D, sched_dt):
+    """일일보고 3페이지(당일 팀원 활동 일정표 — 디자인 A 당일 집중형) 렌더링용 데이터를 생성합니다.
+    팀원 목록은 1페이지 과거 출점 담당자 기준이 아니라 현재 활동 중인 '팀 활동계획' 팀원 목록·순서를 그대로 사용합니다."""
+    dow_names = ("월", "화", "수", "목", "금", "토", "일")
+    dow_idx = sched_dt.weekday()
+    dow_kr = dow_names[dow_idx]
+    date_label = f"{sched_dt.month}월 {sched_dt.day}일 {dow_kr}요일"
+    plan_code, plan_label = wk_plan_info(sched_dt)
+
+    records = []
+    managers = []
+    if get_gc is not None:
+        try:
+            records = load_weekly_all(get_gc)
+            login_members = load_login_members(get_gc)
+            team_display_members = load_team_display_members(get_gc)
+            record_names = sorted({r.get("이름", "").strip() for r in records if r.get("이름", "").strip()})
+            all_candidates = (list(login_members) + [n for n in record_names if n not in login_members]) if login_members else record_names
+            managers = [n for n in team_display_members if n in all_candidates] or all_candidates
+        except Exception:
+            managers = []
+    if not managers and D:
+        mgr_ord = D.get("mgr_order") or {}
+        managers = sorted(mgr_ord.keys(), key=lambda n: mgr_ord[n])
+
+    if dow_idx >= 5:
+        return {
+            "date": sched_dt,
+            "date_tag": sched_dt.strftime("%Y%m%d"),
+            "date_label": date_label,
+            "plan_code": plan_code,
+            "plan_label": plan_label,
+            "is_weekend": True,
+            "total_cnt": len(managers),
+            "field_cnt": 0,
+            "mix_cnt": 0,
+            "office_cnt": 0,
+            "leave_cnt": 0,
+            "full_leave_cnt": 0,
+            "half_leave_cnt": 0,
+            "empty_cnt": 0,
+            "rows": [],
+        }
+
+    field_cnt = mix_cnt = office_cnt = leave_cnt = full_leave_cnt = half_leave_cnt = empty_cnt = 0
+    rows = []
+    for mgr in managers:
+        matched = [
+            r for r in records
+            if r.get("유형") == "일정"
+            and r.get("주차코드", "").strip() == plan_code
+            and r.get("이름", "").strip() == mgr
+        ]
+        sch_row = matched[-1] if matched else None
+        try:
+            s_dict = json.loads(sch_row.get("추진물건", "") or "{}") if sch_row else {}
+        except Exception:
+            s_dict = {}
+
+        am_raw = str(s_dict.get(f"{dow_kr}오전", "") or "").strip()
+        pm_raw = str(s_dict.get(f"{dow_kr}오후", "") or "").strip()
+        am_txt = "" if am_raw in ("-", ".") else am_raw
+        pm_txt = "" if pm_raw in ("-", ".") else pm_raw
+        am_cat = _classify_sched_slot(am_txt)
+        pm_cat = _classify_sched_slot(pm_txt)
+
+        if am_cat is None and pm_cat is None:
+            badge_cls, badge_lbl = "empty", "미기입"
+            empty_cnt += 1
+        elif am_cat == "leave" and pm_cat == "leave":
+            badge_cls, badge_lbl = "leave", "연차·휴가"
+            leave_cnt += 1
+            full_leave_cnt += 1
+        elif am_cat == "leave" or pm_cat == "leave":
+            leave_cnt += 1
+            half_leave_cnt += 1
+            if am_cat == "leave":
+                other_lbl = "외근" if pm_cat == "field" else ("내근" if pm_cat == "office" else "")
+                badge_cls = "half"
+                badge_lbl = f"오전반차 · {other_lbl}" if other_lbl else "오전반차"
+            else:
+                other_lbl = "외근" if am_cat == "field" else ("내근" if am_cat == "office" else "")
+                badge_cls = "half"
+                badge_lbl = f"{other_lbl} · 오후반차" if other_lbl else "오후반차"
+        elif "field" in (am_cat, pm_cat) and "office" in (am_cat, pm_cat):
+            badge_cls, badge_lbl = "mix", "내·외근 병행"
+            mix_cnt += 1
+        elif "field" in (am_cat, pm_cat):
+            badge_cls = "field"
+            badge_lbl = "종일 외근" if (am_cat == "field" and pm_cat == "field") else "현장 외근"
+            field_cnt += 1
+        else:
+            badge_cls, badge_lbl = "office", "사옥·내근"
+            office_cnt += 1
+
+        rows.append({
+            "manager": mgr,
+            "badge_cls": badge_cls,
+            "badge_lbl": badge_lbl,
+            "am_txt": am_txt,
+            "am_cat": am_cat,
+            "pm_txt": pm_txt,
+            "pm_cat": pm_cat,
+        })
+
+    return {
+        "date": sched_dt,
+        "date_tag": sched_dt.strftime("%Y%m%d"),
+        "date_label": date_label,
+        "plan_code": plan_code,
+        "plan_label": plan_label,
+        "is_weekend": False,
+        "total_cnt": len(managers),
+        "field_cnt": field_cnt,
+        "mix_cnt": mix_cnt,
+        "office_cnt": office_cnt,
+        "leave_cnt": leave_cnt,
+        "full_leave_cnt": full_leave_cnt,
+        "half_leave_cnt": half_leave_cnt,
+        "empty_cnt": empty_cnt,
+        "rows": rows,
+    }
+
+
+def _daily_report_export_html(
+    report_title_date, year_short, end_month_num, team_summary_rows, store_detail_rows, recent_items, daily_sched=None
+):
+    """임원 일일보고용 3페이지 HTML (1p 오픈점 현황 · 2p 최근 오픈점 추이 · 3p 당일 팀원 활동 일정표)."""
     # 1) 좌측 요약표 HTML
     sum_trs = []
     for sr in team_summary_rows:
@@ -3133,7 +3259,92 @@ def _daily_report_export_html(report_title_date, year_short, end_month_num, team
     else:
         p2_cards = '<div class="empty-p2">최근점_일별원시 탭에 데이터가 없어 표시할 최근 오픈점 차트가 없습니다.</div>'
 
+    # 4) 3페이지 당일 팀원 활동 일정표 HTML (디자인 A: 당일 집중형, 균형 잡힌 카드 폭)
+    def _p3_slot_html(txt, cat):
+        if not txt:
+            return '<span class="p3-empty">-</span>'
+        if cat == "field":
+            tag = '<span class="p3-tag fld">외근</span>'
+        elif cat == "office":
+            tag = '<span class="p3-tag ofc">내근</span>'
+        elif cat == "leave":
+            lv_w = "반차" if "반차" in txt else "휴가"
+            tag = f'<span class="p3-tag lve">{lv_w}</span>'
+        else:
+            tag = ""
+        return f'<div class="p3-slot-in">{tag}<span class="p3-slot-txt">{escape(txt)}</span></div>'
+
     file_tag = datetime.now(KST).strftime("%Y%m%d")
+    p3_file_tag = (daily_sched or {}).get("date_tag") or file_tag
+    p3_html = ""
+    p3_btns_html = ""
+    if daily_sched:
+        p3_btns_html = (
+            f'<button class="pri" onclick="capturePage(\'page3\', \'copy\', \'일일보고_3_팀원활동일정_{p3_file_tag}.png\')">📋 3페이지(일정) 복사</button>'
+            f'<button onclick="capturePage(\'page3\', \'save\', \'일일보고_3_팀원활동일정_{p3_file_tag}.png\')">💾 3페이지 PNG 저장</button>'
+        )
+        ds_date_lbl = escape(daily_sched.get("date_label", ""))
+        ds_plan_lbl = escape(daily_sched.get("plan_label", ""))
+        if daily_sched.get("is_weekend"):
+            p3_body = (
+                f'<div class="empty-p2">선택하신 기준일({ds_date_lbl})은 주말(토·일)입니다. '
+                f'평일(월~금) 날짜를 선택하면 팀원별 오전·오후 활동 일정표가 표시됩니다.</div>'
+            )
+        elif not daily_sched.get("rows"):
+            p3_body = '<div class="empty-p2">표시할 팀원 활동 일정 데이터가 없습니다.</div>'
+        else:
+            lv_detail = ""
+            if daily_sched["leave_cnt"] > 0:
+                lv_parts = []
+                if daily_sched["full_leave_cnt"]:
+                    lv_parts.append(f"연차 {daily_sched['full_leave_cnt']}")
+                if daily_sched["half_leave_cnt"]:
+                    lv_parts.append(f"반차 {daily_sched['half_leave_cnt']}")
+                if lv_parts:
+                    lv_detail = f' <small>({"·".join(lv_parts)})</small>'
+            emp_chip = (
+                f'<div class="p3-chip emp"><i class="dot"></i><span>미기입</span><b>{daily_sched["empty_cnt"]}명</b></div>'
+                if daily_sched["empty_cnt"] > 0 else ""
+            )
+            sum_bar = (
+                '<div class="p3-sum-bar">'
+                f'<div class="p3-chip tot"><span>대상 인원</span><b>{daily_sched["total_cnt"]}명</b></div>'
+                f'<div class="p3-chip fld"><i class="dot"></i><span>종일 외근</span><b>{daily_sched["field_cnt"]}명</b></div>'
+                f'<div class="p3-chip mix"><i class="dot"></i><span>내·외근 병행</span><b>{daily_sched["mix_cnt"]}명</b></div>'
+                f'<div class="p3-chip ofc"><i class="dot"></i><span>사옥·내근</span><b>{daily_sched["office_cnt"]}명</b></div>'
+                f'<div class="p3-chip lve"><i class="dot"></i><span>연차·반차</span><b>{daily_sched["leave_cnt"]}명</b>{lv_detail}</div>'
+                f'{emp_chip}'
+                '</div>'
+            )
+            p3_trs = []
+            for r3 in daily_sched["rows"]:
+                tr_cls = ' class="is-empty"' if r3["badge_cls"] == "empty" else ""
+                p3_trs.append(
+                    f"<tr{tr_cls}>"
+                    f'<td class="p3-mgr">{escape(r3["manager"])}</td>'
+                    f'<td class="p3-bdg-td"><span class="p3-bdg {r3["badge_cls"]}">{escape(r3["badge_lbl"])}</span></td>'
+                    f'<td class="p3-slot">{_p3_slot_html(r3["am_txt"], r3["am_cat"])}</td>'
+                    f'<td class="p3-slot">{_p3_slot_html(r3["pm_txt"], r3["pm_cat"])}</td>'
+                    "</tr>"
+                )
+            p3_body = (
+                f"{sum_bar}"
+                '<table class="p3-tbl">'
+                '<colgroup><col style="width:12.5%"><col style="width:16.5%"><col style="width:35.5%"><col style="width:35.5%"></colgroup>'
+                "<thead><tr><th>담당자</th><th>당일 구분</th><th>오전 일정</th><th>오후 일정</th></tr></thead>"
+                f'<tbody>{"".join(p3_trs)}</tbody>'
+                "</table>"
+            )
+        p3_html = (
+            '<div id="page3" class="sheet-page p3-sheet">'
+            '  <div class="p-head">'
+            f'    <div class="p-title">■ 특수개발팀 일일 활동 일정 ({ds_date_lbl})</div>'
+            f'    <div class="p-meta">{ds_plan_lbl} 기준</div>'
+            '  </div>'
+            f'  {p3_body}'
+            '</div>'
+        )
+
     return f"""
     <html><head><meta charset="utf-8">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
@@ -3145,13 +3356,15 @@ def _daily_report_export_html(report_title_date, year_short, end_month_num, team
           background: #ffffff; border: 1px solid #d5dcea; border-radius: 12px; padding: 10px 14px; margin-bottom: 12px;
           box-shadow: 0 2px 8px rgba(31,58,115,.07); }}
       .tb-btns {{ display: flex; flex-wrap: wrap; gap: 6px; }}
-      .toolbar button {{ height: 34px; padding: 0 13px; border-radius: 8px; border: 1px solid #2c4a8a;
-          background: #ffffff; color: #1f3a73; font-weight: 800; font-size: 12.5px; cursor: pointer; }}
+      .toolbar button {{ height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #2c4a8a;
+          background: #ffffff; color: #1f3a73; font-weight: 800; font-size: 12px; cursor: pointer; }}
       .toolbar button.pri {{ background: #2c4a8a; color: #ffffff; }}
       .toolbar button:hover {{ background: #1f3a73; color: #ffffff; }}
       #capStatus {{ font-size: 12px; font-weight: 700; color: #0b9a6a; }}
       .sheet-page {{ background: #ffffff; border: 1px solid #d7deee; border-radius: 12px; padding: 16px 18px;
           margin-bottom: 16px; box-shadow: 0 3px 12px rgba(31,58,115,.07); }}
+      /* 3페이지 당일 집중형 일정표: 가로로 과도하게 늘어나지 않도록 균형 잡힌 폭으로 고정 */
+      .sheet-page.p3-sheet {{ max-width: 900px; margin: 0 auto 16px; padding: 20px 24px; }}
       .p-head {{ display: flex; align-items: baseline; justify-content: space-between; border-bottom: 2.5px solid #1f3a73;
           padding-bottom: 7px; margin-bottom: 12px; }}
       .p-title {{ font-size: 18.5px; font-weight: 900; color: #1f3a73; letter-spacing: -0.3px; }}
@@ -3205,19 +3418,59 @@ def _daily_report_export_html(report_title_date, year_short, end_month_num, team
       .rc-trend.flat {{ background: #f1f3f8; color: #6b7a99; }}
       .rc-card svg {{ width: 100%; height: auto; display: block; }}
       .empty-p2 {{ padding: 30px; text-align: center; color: #8591ab; font-size: 13px; }}
+      /* 3페이지 당일 집중형 일정표 스타일 */
+      .p3-sum-bar {{ display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;
+          background: #f6f8fd; border: 1px solid #dde5f4; border-radius: 10px; padding: 9px 12px; }}
+      .p3-chip {{ display: inline-flex; align-items: center; gap: 6px; background: #ffffff; border: 1px solid #d8e1f2;
+          border-radius: 8px; padding: 4px 11px; font-size: 12px; font-weight: 700; color: #475569; }}
+      .p3-chip b {{ font-size: 13px; font-weight: 900; color: #16223b; }}
+      .p3-chip small {{ font-size: 11px; font-weight: 700; color: #8a5a00; }}
+      .p3-chip.tot {{ background: #1f3a73; border-color: #1f3a73; color: #dce6fa; }}
+      .p3-chip.tot b {{ color: #ffffff; }}
+      .p3-chip .dot {{ width: 8px; height: 8px; border-radius: 50%; display: inline-block; }}
+      .p3-chip.fld .dot {{ background: #2563eb; }}
+      .p3-chip.mix .dot {{ background: #0ca678; }}
+      .p3-chip.ofc .dot {{ background: #64748b; }}
+      .p3-chip.lve .dot {{ background: #e67700; }}
+      .p3-chip.emp .dot {{ background: #adb5bd; }}
+      table.p3-tbl {{ width: 100%; border-collapse: collapse; table-layout: fixed; border: 1px solid #c9d4ea; font-size: 12.5px; }}
+      table.p3-tbl th {{ background: #e9effa; color: #1f3a73; font-weight: 800; padding: 8px 10px; border: 1px solid #c9d4ea;
+          text-align: center; font-size: 12.5px; }}
+      table.p3-tbl td {{ border: 1px solid #dde5f3; padding: 9px 12px; vertical-align: middle; color: #1f2d4d; }}
+      table.p3-tbl tbody tr:nth-child(even) td {{ background: #fafbfe; }}
+      table.p3-tbl tbody tr.is-empty td {{ color: #94a3b8; background: #fcfdff; }}
+      table.p3-tbl td.p3-mgr {{ text-align: center; font-weight: 900; font-size: 13px; color: #16223b; background: #f8faff; }}
+      table.p3-tbl td.p3-bdg-td {{ text-align: center; padding: 8px 6px; }}
+      .p3-bdg {{ display: inline-block; border-radius: 999px; padding: 3px 10px; font-size: 11.2px; font-weight: 800;
+          letter-spacing: -0.2px; white-space: nowrap; border: 1px solid transparent; }}
+      .p3-bdg.field {{ background: #e7f0ff; color: #1d4ed8; border-color: #c5dcff; }}
+      .p3-bdg.mix {{ background: #e6f7f2; color: #09855e; border-color: #bce8db; }}
+      .p3-bdg.office {{ background: #eef2f7; color: #475569; border-color: #d3dce8; }}
+      .p3-bdg.half, .p3-bdg.leave {{ background: #fff4e0; color: #b45309; border-color: #fad7a0; }}
+      .p3-bdg.empty {{ background: #f1f4f9; color: #8591ab; border-color: #dfe5f0; }}
+      table.p3-tbl td.p3-slot {{ text-align: left; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }}
+      .p3-slot-in {{ display: flex; align-items: flex-start; gap: 6px; }}
+      .p3-tag {{ flex: none; display: inline-block; font-size: 10.5px; font-weight: 800; border-radius: 5px;
+          padding: 1px 6px; margin-top: 1px; line-height: 1.35; }}
+      .p3-tag.fld {{ background: #edf4ff; color: #1d4ed8; border: 1px solid #cfe0ff; }}
+      .p3-tag.ofc {{ background: #f1f5f9; color: #475569; border: 1px solid #d8e1ec; }}
+      .p3-tag.lve {{ background: #fff5e6; color: #b45309; border: 1px solid #f8d8a8; }}
+      .p3-slot-txt {{ font-weight: 600; color: #1e293b; }}
+      .p3-empty {{ display: block; text-align: center; color: #b0bac9; font-weight: 600; }}
       @media print {{
         body {{ background: #ffffff; padding: 0; }}
         .no-print {{ display: none !important; }}
-        .sheet-page {{ border: none; box-shadow: none; padding: 0; margin: 0; }}
-        #page2 {{ page-break-before: always; break-before: page; }}
+        .sheet-page, .sheet-page.p3-sheet {{ border: none; box-shadow: none; padding: 0; margin: 0; max-width: 100%; }}
+        #page2, #page3 {{ page-break-before: always; break-before: page; }}
       }}
     </style></head><body>
       <div class="toolbar no-print">
         <div class="tb-btns">
-          <button class="pri" onclick="capturePage('page1', 'copy', '일일보고_1_오픈점현황_{file_tag}.png')">📋 1페이지 이미지 복사</button>
+          <button class="pri" onclick="capturePage('page1', 'copy', '일일보고_1_오픈점현황_{file_tag}.png')">📋 1페이지(실적) 복사</button>
           <button onclick="capturePage('page1', 'save', '일일보고_1_오픈점현황_{file_tag}.png')">💾 1페이지 PNG 저장</button>
-          <button class="pri" onclick="capturePage('page2', 'copy', '일일보고_2_최근오픈점추이_{file_tag}.png')">📋 2페이지 이미지 복사</button>
+          <button class="pri" onclick="capturePage('page2', 'copy', '일일보고_2_최근오픈점추이_{file_tag}.png')">📋 2페이지(추이) 복사</button>
           <button onclick="capturePage('page2', 'save', '일일보고_2_최근오픈점추이_{file_tag}.png')">💾 2페이지 PNG 저장</button>
+          {p3_btns_html}
           <button onclick="window.print()">🖨️ 전체 PDF 인쇄</button>
         </div>
         <div id="capStatus">버튼을 누르면 여백이 정리된 고해상도 이미지로 바로 복사·저장됩니다.</div>
@@ -3276,6 +3529,8 @@ def _daily_report_export_html(report_title_date, year_short, end_month_num, team
         </div>
         {p2_cards}
       </div>
+
+      {p3_html}
 
       <script>
       async function capturePage(elId, mode, filename) {{
@@ -3487,12 +3742,25 @@ def _render_daily_report_tab(get_gc, D, year, myms, is_admin=False):
 
     st.divider()
 
-    # ── 2) 1페이지(팀 요약 + 전 점포 현황) & 2페이지(최근 오픈점 그래프) 시트 생성 ──
-    st.markdown("##### :material/print: 2) 일일보고 리포트 시트 (이미지 바로 복사·저장 / PDF 인쇄)")
-    st.caption(
-        "좌측 **특수개발/R&R 구분**과 우측 **예상 매익률 차이**를 채우시려면 `점포마스터` 탭에 `추진주체`(`특수개발`/`R&R`), "
-        "`예상매익률` 열을 추가해 값을 넣어주시면 자동으로 계산됩니다."
+    # ── 2) 1페이지(팀 요약 + 전 점포 현황) · 2페이지(최근 오픈점 그래프) · 3페이지(당일 팀원 활동 일정) 시트 생성 ──
+    st.markdown("##### :material/print: 2) 일일보고 리포트 시트 (1~3페이지 이미지 복사·저장 / PDF 인쇄)")
+    today_kst = datetime.now(KST).date()
+    default_sched_dt = (
+        today_kst + _dt.timedelta(days=(7 - today_kst.weekday()))
+        if today_kst.weekday() >= 5 else today_kst
     )
+    sc_dt, sc_info = st.columns([1.2, 2.8])
+    with sc_dt:
+        sched_dt = st.date_input(
+            "3페이지 팀원 활동 일정 기준일 (기본: 오늘)",
+            value=default_sched_dt,
+            key="dr_sched_date",
+        )
+    with sc_info:
+        st.caption(
+            "1·2페이지 매출은 **전일 누계 실적**, 3페이지 활동 일정은 선택한 **당일 팀 활동계획**을 기준으로 생성됩니다.\n\n"
+            "좌측 **특수개발/R&R 구분**과 우측 **예상 매익률 차이**는 `점포마스터` 탭의 `추진주체`, `예상매익률` 열 값을 자동 반영합니다."
+        )
 
     # 좌측 요약표 데이터 계산
     def _summary_row(label, store_names, is_total=False):
@@ -3555,6 +3823,7 @@ def _render_daily_report_tab(get_gc, D, year, myms, is_admin=False):
             [_enrich_recent_store(D, s, rd["dates"], rd["report_ym"]) for s in rd["stores"]]
         )
 
+    daily_sched_data = _build_daily_schedule_report_data(get_gc, D, sched_dt)
     end_m = int(myms[-1][4:]) if myms else rep_dt.month
     report_html = _daily_report_export_html(
         f"{rep_dt.month}월 {rep_dt.day}일 누계",
@@ -3563,8 +3832,9 @@ def _render_daily_report_tab(get_gc, D, year, myms, is_admin=False):
         summary_rows,
         detail_rows,
         recent_items,
+        daily_sched=daily_sched_data,
     )
-    components.html(report_html, height=920, scrolling=True)
+    components.html(report_html, height=980, scrolling=True)
 
 
 def _render_perf_overview(D, yms, period_text, year, myms, mfull, mshort):
@@ -3721,6 +3991,13 @@ ITEM_STATUS = ["추진물건", "오픈확정", "계약완료"]
 SCHEDULE_DAYS = ["월", "화", "수", "목", "금"]
 SCHEDULE_HALVES = ["오전", "오후"]
 SCHEDULE_SLOTS = [f"{d}{h}" for d in SCHEDULE_DAYS for h in SCHEDULE_HALVES]
+_INS_LEAVE_KWS = ("휴가", "연차", "반차", "휴무", "공가", "병가", "검진")
+
+
+def _is_leave_sched(text):
+    """연차·반차·휴가 등 근태성 일정인지 판별합니다 (직전 주 중복 일정 표시 제외용)."""
+    s = str(text or "").strip()
+    return bool(s) and any(k in s for k in _INS_LEAVE_KWS)
 
 # 추진물건 상세 입력 칸(예전 엑셀 양식과 동일). '계약 여부'는 기존의 '상태' 칸을 그대로 쓰고(= 계약여부),
 # 나머지 칸은 시트에 새 열을 추가하지 않고 '추진물건' 칸 하나에 JSON으로 묶어서 저장합니다.
@@ -4951,7 +5228,7 @@ def _render_weekly_mine(get_gc, records, uid, uname, cur_code, cur_label,
                     placeholder=f"{d_lbl_prefix} {half} 일정",
                 )
                 sched[slot] = val
-                if val and prev_sched.get(slot, "").strip() == val.strip():
+                if val and prev_sched.get(slot, "").strip() == val.strip() and not _is_leave_sched(val):
                     st.caption(":material/history: 직전 주와 동일")
 
     if quick_sched_clicked:
@@ -5189,7 +5466,7 @@ def _wk_schedule_table_html(days, halves, managers, sched_by_mgr, prev_sched_by_
             for mgr in managers:
                 v = sched_by_mgr.get(mgr, {}).get(slot, "").strip()
                 prev_v = prev_sched_by_name.get(mgr, {}).get(slot, "").strip()
-                if v and prev_v == v:
+                if v and prev_v == v and not _is_leave_sched(v):
                     cell = f"{escape(v)}{hist_svg}"
                 else:
                     cell = escape(v) if v else "-"
@@ -6184,7 +6461,6 @@ def _render_weekly_plan(login_members, team_display_members, records, cur_code, 
     st.caption(":material/history: = 직전 주와 동일한 일정")
 
 
-_INS_LEAVE_KWS = ("휴가", "연차", "반차", "휴무", "공가", "병가", "검진")
 # 사옥·지역사무실·재택 거점 키워드: '역삼사무실 방문', '부산사무실 서류 준비'처럼 '방문'/'입찰'과 함께 적혀도 내근으로 우선 판정
 _INS_OFFICE_HUB_KWS = ("GS타워", "강남타워", "강서타워", "사무실", "재택")
 _INS_OFFICE_KWS = ("내근", "본사", "주간회의", "팀회의", "서류", "품의", "제안서", "보고서", "정리", "검토", "교육")
@@ -6299,7 +6575,7 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
     my_item_rows = [r for r in all_my_item_rows if r.get("주차코드", "").strip() in wk_set]
     item_wks = sorted({r.get("주차코드", "").strip() for r in my_item_rows}, key=lambda c: wk_parse(c))
 
-    # 가장 최신 파이프라인 스냅샷 주차 (이번 주 아직 미제출이어도 직전 제출 주차 물건을 기준으로 현재 상태 진단)
+    # 가장 최신 추진물건 스냅샷 주차 (이번 주 아직 미제출이어도 직전 제출 주차 물건을 기준으로 현재 상태 진단)
     snap_wk = item_wks[-1] if item_wks else (all_my_wks[-1] if all_my_wks else (my_sub_wks[-1] if my_sub_wks else cur_code))
     snap_key = wk_parse(snap_wk) or cur_key
     snap_own = [r for r in all_my_item_rows if r.get("주차코드", "").strip() == snap_wk]
@@ -6633,7 +6909,7 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
             d_chips.append(f"삭제{len(recent_deleted)}")
         diff_short_txt = " · ".join(d_chips) if d_chips else "변동없음"
 
-    # 5단계 진단 상태 판정 (출점·확정 순항 / 발굴·추진 활발 / 확정 전환 시급 / 파이프라인 부족 / 보고 미제출·대기)
+    # 5단계 진단 상태 판정 (출점·확정 순항 / 발굴·추진 활발 / 확정 전환 시급 / 추진 물건 부족 / 보고 미제출·대기)
     if total_active == 0 and not my_sub_wks:
         grade_cls, grade_tag, grade_dot = "empty", "보고 미제출·대기", "⚪"
         one_line = f"선택한 기간({len(sorted_wks)}주) 동안 아직 제출된 주간업무보고 데이터가 없습니다."
@@ -6650,7 +6926,7 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
             )
         )
         if own_cnt <= 2 and len(done_own) == 0:
-            grade_cls, grade_tag, grade_dot = "low", "파이프라인 부족", "🟠"
+            grade_cls, grade_tag, grade_dot = "low", "추진 물건 부족", "🟠"
         elif len(done_own) >= 1 and (len(prog_own) >= 2 or len(done_own) >= 2 or recent_2m_open) and not stalled_heavy:
             grade_cls, grade_tag, grade_dot = "good", "출점·확정 순항", "🟢"
         elif stalled_heavy and len(done_own) == 0:
@@ -6761,7 +7037,7 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
                 gap_span = f"{last_open_mo + 1}~{eval_end_mo}월" if (last_open_mo + 1) < eval_end_mo else f"{eval_end_mo}월"
                 flow_txt = (
                     f"올해 총 <b>{opened_cnt}점</b>({mo_seq}) 오픈 이후 <b>{gap_span}({trailing_gap}개월 연속)</b> "
-                    f"실오픈이 끊겨 있어 파이프라인 실효성 점검과 출점 재개가 시급합니다."
+                    f"실오픈이 끊겨 있어 보유 물건 실효성 점검과 출점 재개가 시급합니다."
                 )
             elif max_gap_len <= 1 and len(active_open_mos) >= max(3, int(eval_end_mo * 0.6)):
                 flow_txt = (
@@ -6855,11 +7131,11 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
             )
         if own_cnt <= 2 and len(done_own) == 0:
             actions.append(
-                "<b>신규 파이프라인 확충 시급:</b> 현재 보유 중인 추진 물건 모수가 적습니다. 현장 임장 및 신규 입찰·제안 타깃 발굴에 우선 집중해 주세요."
+                "<b>신규 추진 물건 확충 시급:</b> 현재 보유 중인 추진 물건 모수가 적습니다. 현장 임장 및 신규 입찰·제안 타깃 발굴에 우선 집중해 주세요."
             )
         elif not is_initial_only and len(true_new_names) == 0 and len(sorted_wks) >= 2:
             actions.append(
-                "<b>신규 파이프라인 보충:</b> 최근 조회 구간 내 새로 추가된 물건이 없습니다. 기존 건 클로징과 함께 초기 검토 물건 유입을 병행해 주세요."
+                "<b>신규 추진 물건 보충:</b> 최근 조회 구간 내 새로 추가된 물건이 없습니다. 기존 건 클로징과 함께 초기 검토 물건 유입을 병행해 주세요."
             )
         if work_slots == 0 and my_sub_wks:
             actions.append(
@@ -6871,10 +7147,10 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
             )
 
         closing_map = {
-            "good": "출점과 후속 파이프라인이 안정적으로 선순환하고 있습니다 👏",
+            "good": "출점과 후속 추진 물건이 안정적으로 선순환하고 있습니다 👏",
             "ok": "추진 활동이 활발합니다. 보유 물건 중 우선순위 타깃의 확정 전환에 집중해 보세요 👍",
             "warn": "장기 미갱신 물건을 점검·정리하고 핵심 물건 클로징으로 돌파구를 만들어 보세요 💡",
-            "low": "신규 후보지 발굴과 파이프라인 모수 확충이 가장 필요한 시점입니다 🚀",
+            "low": "신규 후보지 발굴과 추진 물건 모수 확충이 가장 필요한 시점입니다 🚀",
         }
         closing_msg = closing_map.get(grade_cls, "위 점검 항목을 가볍게 챙겨주세요 👍")
 
@@ -6953,7 +7229,7 @@ def _member_insight_card_html(info):
 
     return (
         f'<div class="ai-kpi-top">'
-        f'  <div class="ai-kcard"><div class="kl">가동 파이프라인</div>'
+        f'  <div class="ai-kcard"><div class="kl">보유 물건 현황</div>'
         f'    <div class="kv">{info["total_active"]}건<small>(확정/완료 {info["done_cnt"]} · 추진 {info["prog_cnt"]}{co_note})</small></div>'
         f'    <div class="ks">{open_sub} · 보고 제출 {info["sub_cnt"]}/{info["win_cnt"]}주</div></div>'
         f'  <div class="ai-kcard"><div class="kl">경과 실질 업데이트율</div>'
@@ -6972,7 +7248,7 @@ def _member_insight_card_html(info):
         f'    <div class="ks">{fld_sub}</div></div>'
         f'</div>'
         f'<div class="ai-diag-box">'
-        f'  <div class="ai-diag-title">✨ 업무 패턴 · 파이프라인 진단 — {escape(info["manager"])}</div>'
+        f'  <div class="ai-diag-title">✨ 업무 패턴 · 추진물건 진단 — {escape(info["manager"])}</div>'
         f'  <div class="ai-one-head"><i class="ai-dot {info["grade_cls"]}"></i>한 줄 진단</div>'
         f'  <div class="ai-one-body">{info["one_line"]}</div>'
         f'  <div class="ai-sec-h">최근 추진 · 활동 현황</div>'
@@ -6986,7 +7262,7 @@ def _member_insight_card_html(info):
 
 
 def _render_weekly_insights(get_gc, D, login_members, team_display_members, records, uid, uname, is_admin, cur_code):
-    """주간 활동 보고 > 4) 업무·파이프라인 분석 탭 (방법 B: 일반 사용자는 본인 브리핑만, 관리자는 팀 전체 비교 + 전 팀원 열람)."""
+    """주간 활동 보고 > 4) 업무·추진물건 분석 탭 (방법 B: 일반 사용자는 본인 브리핑만, 관리자는 팀 전체 비교 + 전 팀원 열람)."""
     record_names = sorted({r.get("이름", "").strip() for r in records if r.get("이름", "").strip()})
     all_candidates = (list(login_members) + [n for n in record_names if n not in login_members]) if login_members else record_names
     managers = [n for n in team_display_members if n in all_candidates] or all_candidates
@@ -7032,7 +7308,7 @@ def _render_weekly_insights(get_gc, D, login_members, team_display_members, reco
         with c_who:
             st.markdown(
                 f'<div style="padding-top:8px;font-size:15px;font-weight:800;color:#1f3a73;">'
-                f'🔒 내 업무 · 파이프라인 셀프 브리핑 ({escape(picked)})</div>'
+                f'🔒 내 업무 · 추진물건 셀프 브리핑 ({escape(picked)})</div>'
                 f'<div style="font-size:12px;color:#6b7a99;">본인의 주간보고·일정 데이터는 본인에게만 표시됩니다.</div>',
                 unsafe_allow_html=True,
             )
@@ -7042,7 +7318,7 @@ def _render_weekly_insights(get_gc, D, login_members, team_display_members, reco
             st.info("표시할 팀원이 없습니다.")
             return
         infos = [_analyze_member_work_pattern(m, records, target_wks, cur_code, bid_rows=bid_rows, D=D) for m in managers]
-        st.markdown("##### :material/analytics: 팀원별 파이프라인 · 활동 패턴 비교")
+        st.markdown("##### :material/analytics: 팀원별 추진물건 · 활동 패턴 비교")
         comp_rows = []
         for inf in infos:
             open_cell = f"{inf['opened_cnt']}점" + (f" (최근 {inf['last_open_mo']}월)" if inf["last_open_mo"] else "")
@@ -7093,7 +7369,7 @@ def render_weekly(get_gc, D, uid, uname, is_admin):
     cur_code, cur_label = wk_info()
     records = load_weekly_all(get_gc)
 
-    # 팀 현황·팀 활동계획·인쇄는 모든 사용자에게 공개하며, 업무·파이프라인 분석은 본인 셀프 조회 + 관리자 전체 조회(방법 B)로 동작합니다.
+    # 팀 현황·팀 활동계획·인쇄는 모든 사용자에게 공개하며, 업무·추진물건 분석은 본인 셀프 조회 + 관리자 전체 조회(방법 B)로 동작합니다.
     login_members = load_login_members(get_gc)
     team_display_members = load_team_display_members(get_gc)
     with st.container(key="lvl2tabs"):
@@ -7101,7 +7377,7 @@ def render_weekly(get_gc, D, uid, uname, is_admin):
             ":material/edit: 내 보고 작성",
             ":material/groups: 팀 현황",
             ":material/calendar_month: 팀 활동계획",
-            ":material/auto_awesome: 업무·파이프라인 분석",
+            ":material/auto_awesome: 업무·추진물건 분석",
         ])
     with t_mine:
         _render_weekly_mine(get_gc, records, uid, uname, cur_code, cur_label,
