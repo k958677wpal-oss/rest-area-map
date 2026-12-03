@@ -6937,7 +6937,7 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
         # 한 줄 진단 (상권 이야기 제외, 4가지 핵심 지표 압축 + 오픈 임박 미확정 과다 경고)
         co_inline = f"(+공동 {len(co_active)}건)" if co_active else ""
         sched_inline = (
-            f"{escape(focus_sched_lbl)} 일정은 <b>외근 {field_rate:.0f}% : 내근 {office_rate:.0f}%</b> 비중으로 운영 중입니다."
+            f"{escape(focus_sched_lbl)} 일정은 <b>외근 {field_rate:.0f}% : 내근 {office_rate:.0f}%</b> 비중으로 업무 중입니다."
             if work_slots > 0 else "주간 일정(오전/오후)은 아직 입력 전입니다."
         )
         urgent_unconfirmed_cnt = len(imminent_items) + len(overdue_items)
@@ -7010,15 +7010,15 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
 
         # 3. 주간 일정 패턴 (이번 주 외근 % : 내근 % 메인 + 다주 누적 병기)
         if work_slots > 0:
-            lv_note = f", 휴가·반차 {leave_slots}칸 제외" if leave_slots > 0 else ""
+            lv_note = f", 휴가·반차 {leave_slots}타임 제외" if leave_slots > 0 else ""
             cum_note = (
-                f" <span style='color:#6b7a99;'>(최근 {sched_wk_cnt}주 누적 {cum_work}칸 기준: "
+                f" <span style='color:#6b7a99;'>(최근 {sched_wk_cnt}주 누적 {cum_work}타임 기준: "
                 f"외근 {cum_field_rate:.0f}% : 내근 {cum_office_rate:.0f}%)</span>"
                 if (sched_wk_cnt >= 2 and cum_field_rate is not None and cum_office_rate is not None) else ""
             )
             why_bullets.append(
-                f"<b>3. 주간 일정 패턴 (외근 : 내근):</b> {escape(focus_sched_lbl)} 실근무 <b>{work_slots}칸</b>{lv_note} 기준 "
-                f"<b>현장·외근·미팅 {field_rate:.0f}%({field_slots}칸) : 내근·서류·회의 {office_rate:.0f}%({office_slots}칸)</b> 비율입니다.{cum_note}"
+                f"<b>3. 주간 일정 패턴 (외근 : 내근):</b> {escape(focus_sched_lbl)} 실근무 <b>{work_slots}타임</b>{lv_note} 기준 "
+                f"<b>현장·외근·미팅 {field_rate:.0f}%({field_slots}타임) : 내근·서류·회의 {office_rate:.0f}%({office_slots}타임)</b> 비율입니다.{cum_note}"
             )
         else:
             why_bullets.append(
@@ -7209,7 +7209,7 @@ def _member_insight_card_html(info):
             f" · {info['sched_wk_cnt']}주 누적 {info['cum_field_rate']:.0f}%:{info['cum_office_rate']:.0f}%"
             if (info.get("sched_wk_cnt", 0) >= 2 and info.get("cum_field_rate") is not None) else ""
         )
-        fld_sub = f"{escape(info.get('focus_sched_lbl', '이번 주'))} {info['work_slots']}칸(외근 {info['field_slots']}·내근 {info['office_slots']}){cum_part}"
+        fld_sub = f"{escape(info.get('focus_sched_lbl', '이번 주'))} {info['work_slots']}타임(외근 {info['field_slots']}·내근 {info['office_slots']}){cum_part}"
     else:
         fld_val = "-"
         fld_sub = "기입된 주간 일정 슬롯 없음"
@@ -7240,9 +7240,9 @@ def _member_insight_card_html(info):
         f'  <div class="ai-kcard"><div class="kl">기간 내 신규 발굴</div>'
         f'    <div class="kv">{new_val}</div>'
         f'    <div class="ks">{new_sub}</div></div>'
-        f'  <div class="ai-kcard"><div class="kl">장기 체류 · 연속 미갱신</div>'
+        f'  <div class="ai-kcard"><div class="kl">장기 물건 · 연속 미갱신</div>'
         f'    <div class="kv">{info["stale_cnt"]}건 <small>/ 미갱신 {info["unchanged_3w_cnt"]}건</small></div>'
-        f'    <div class="ks">6주+ 장기 체류 · 3주+ 동일 문구 · 평균 {info["avg_weeks"]:.1f}주</div></div>'
+        f'    <div class="ks">6주+ 장기 물건 · 3주+ 동일 문구 · 평균 {info["avg_weeks"]:.1f}주</div></div>'
         f'  <div class="ai-kcard"><div class="kl">외근 : 내근 일정 비중</div>'
         f'    <div class="kv">{fld_val}</div>'
         f'    <div class="ks">{fld_sub}</div></div>'
