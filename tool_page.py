@@ -1408,6 +1408,28 @@ table.wk-tbl td.wk-empty { color: #aab4ca; padding: 16px; }
 .wk-badge.done { background: #e8edfb; color: #2c4a8a; }
 .wk-badge.prog { background: #fef1df; color: #b25e00; }
 .wk-badge.new { background: #ffe3e3; color: #d0143c; }
+.wk-badge.upd { background: #e6f0ff; color: #1d5bd6; }
+.wk-badge.delay { background: #fff0d9; color: #c25900; border: 1px solid #f7cb8b; }
+.wk-badge.prom { background: #dff7ec; color: #087f5b; border: 1px solid #96e2c2; }
+.wk-badge.del { background: #e9ecf2; color: #5c677d; }
+table.wk-tbl tr.wk-row-del td { background: #f6f7fa !important; color: #8c96ab !important; }
+table.wk-tbl tr.wk-row-del td.wk-strike { text-decoration: line-through; text-decoration-color: #9aa4b8; }
+.wk-chg-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: linear-gradient(90deg, #f3f6fd, #fafcff);
+    border: 1px solid #d7e0f0; border-radius: 11px; padding: 9px 14px; margin: 4px 0 12px; font-size: 13px; color: #2b3a58; }
+.wk-chg-banner b.ttl { color: #1f3a73; font-weight: 800; margin-right: 4px; }
+.wk-chg-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; padding: 2px 10px;
+    border-radius: 999px; background: #ffffff; border: 1px solid #dce3f0; color: #3a4a6b; }
+.wk-chg-pill em { font-style: normal; font-weight: 800; }
+.wk-chg-pill.prom em { color: #0b9a6a; }
+.wk-chg-pill.new em { color: #d0143c; }
+.wk-chg-pill.upd em { color: #1d5bd6; }
+.wk-chg-pill.delay em { color: #c25900; }
+.wk-chg-pill.del em { color: #5c677d; }
+.wk-chg-box { background: #fafbfe; border: 1px solid #dbe3f2; border-left: 4px solid #2c4a8a; border-radius: 11px;
+    padding: 12px 16px; margin: -6px 0 16px; font-size: 13px; color: #24324d; line-height: 1.65; }
+.wk-chg-box .wk-chg-h { font-size: 13.5px; font-weight: 800; color: #1f3a73; margin-bottom: 6px; }
+.wk-chg-box ul { margin: 0; padding-left: 18px; }
+.wk-chg-box li { margin-bottom: 3px; }
 /* 제출 현황 카드: 실적현황 카드(.kpi)와 같은 느낌이지만, '제출 현황' 제목 글자 크기 정도로 작게 */
 .subm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 6px 0 16px; }
 .subm-card { --ac: #2c4a8a; background: #ffffff; border: 1px solid #dde3ef; border-left: 4px solid var(--ac);
@@ -1550,6 +1572,8 @@ table.wk-tbl td.wk-num { white-space: nowrap; }
 .ai-dot.good { background: #12b886; }
 .ai-dot.ok { background: #3b6fd8; }
 .ai-dot.warn { background: #f59f00; }
+.ai-dot.low { background: #fd7e14; }
+.ai-dot.empty { background: #adb5bd; }
 .ai-one-body { font-size: 14px; color: #24324d; line-height: 1.55; margin-bottom: 14px; }
 .ai-sec-h { font-size: 13.5px; font-weight: 800; color: #1f2d4d; margin: 12px 0 6px; }
 .ai-ul, .ai-ol { margin: 4px 0 10px; padding-left: 20px; font-size: 13.5px; color: #2b3a58; line-height: 1.65; }
@@ -2901,6 +2925,16 @@ def _recent_store_card_html(item, compact=False):
     )
 
 
+def _sort_recent_items_by_open(items):
+    """최근 오픈점 목록을 원시 붙여넣기 열 순서가 아니라 '오픈일 빠른 순'으로 정렬합니다.
+    (오픈일 미입력 점포는 맨 뒤, 오픈일이 같으면 점포명 가나다순)"""
+    def _open_sort_key(it):
+        d_o = _parse_iso_or_kr_date(str(it.get("open_date") or ""))
+        return (d_o is None, d_o or _dt.date.max, it.get("name", ""))
+
+    return sorted(items, key=_open_sort_key)
+
+
 def _render_recent_open_tab(D):
     """실적 현황 > 2) 최근 오픈점 일별 추이 탭 (전 사용자 열람 가능)."""
     rd = D.get("recent_daily") or {}
@@ -2915,15 +2949,7 @@ def _render_recent_open_tab(D):
     all_dates = rd["dates"]
     last_dt = rd["last_date"]
     rep_ym = rd["report_ym"]
-    enriched = [_enrich_recent_store(D, s, all_dates, rep_ym) for s in rd["stores"]]
-
-    # 카드·점포 선택 목록을 원시 붙여넣기 열 순서가 아니라 '오픈일 빠른 순'으로 정렬합니다.
-    # (오픈일을 모르는 점포는 맨 뒤, 오픈일이 같으면 점포명 가나다순)
-    def _open_sort_key(it):
-        d_o = _parse_iso_or_kr_date(str(it.get("open_date") or ""))
-        return (d_o is None, d_o or _dt.date.max, it["name"])
-
-    enriched.sort(key=_open_sort_key)
+    enriched = _sort_recent_items_by_open([_enrich_recent_store(D, s, all_dates, rep_ym) for s in rd["stores"]])
     any_prev_bars = any(it.get("has_prev_bars") for it in enriched)
 
     unmatched_stores = [s["raw_name"] for s in rd["stores"] if not s.get("in_master")]
@@ -3519,7 +3545,9 @@ def _render_daily_report_tab(get_gc, D, year, myms, is_admin=False):
 
     recent_items = []
     if rd.get("has_raw") and rd.get("stores"):
-        recent_items = [_enrich_recent_store(D, s, rd["dates"], rd["report_ym"]) for s in rd["stores"]]
+        recent_items = _sort_recent_items_by_open(
+            [_enrich_recent_store(D, s, rd["dates"], rd["report_ym"]) for s in rd["stores"]]
+        )
 
     end_m = int(myms[-1][4:]) if myms else rep_dt.month
     report_html = _daily_report_export_html(
@@ -5018,13 +5046,15 @@ def _item_view(r):
     }
 
 
-def _item_view_with_weeks(r, sel):
-    """_item_view 결과 앞에 '신규'(이번에 조회 중인 주차에 처음 등록됐으면 NEW) 배지용 칸을 추가하고,
+def _item_view_with_weeks(r, sel, change_tag=None):
+    """_item_view 결과 앞에 '구분'(신규/갱신/연기/삭제 등) 배지용 칸을 추가하고,
     '진행주수'(경과주)를 최초등록주차 다음, 진행경과 앞에 끼워 넣은 버전 (추진 물건 표용)"""
     view = _item_view(r)
     weeks = _weeks_between(r.get("최초등록주차") or sel, sel)
-    is_new = (r.get("최초등록주차") or "").strip() == str(sel).strip()
-    row = {"신규": "NEW" if is_new else ""}
+    if change_tag is None:
+        is_new = (r.get("최초등록주차") or "").strip() == str(sel).strip()
+        change_tag = "신규" if is_new else ""
+    row = {"구분": change_tag}
     for k, v in view.items():
         if k == "진행경과":
             continue
@@ -5072,6 +5102,23 @@ def _submit_status_html(items):
     return "".join(out)
 
 
+_CHANGE_BADGE = {
+    "NEW": ("new", "신규"),
+    "신규": ("new", "신규"),
+    "갱신": ("upd", "갱신"),
+    "연기": ("delay", "일정연기"),
+    "전환": ("prom", "확정전환"),
+    "삭제": ("del", "삭제"),
+}
+
+
+def _change_badge_html(val, cls_prefix="wk-badge"):
+    if not val:
+        return ""
+    cls, label = _CHANGE_BADGE.get(str(val).strip(), ("upd", str(val).strip()))
+    return f'<span class="{cls_prefix} {cls}">{escape(label)}</span>'
+
+
 def _wk_table_html(rows, cols, status_col=None, wrap_cols=()):
     """팀 현황용 표를 가운데 정렬 + 색깔 헤더 HTML로 그립니다(실적현황 쪽 표와 디자인 통일).
     st.dataframe(캔버스 렌더링)는 CSS가 안 먹어서 가운데 정렬이 안 됐던 것을, 이 함수는 보통의 HTML
@@ -5084,17 +5131,21 @@ def _wk_table_html(rows, cols, status_col=None, wrap_cols=()):
         out.append(f'<tr><td class="wk-empty" colspan="{len(cols)}">해당 사항 없음</td></tr>')
     else:
         for r in rows:
-            out.append("<tr>")
+            is_del = bool(r.get("_deleted"))
+            tr_cls = ' class="wk-row-del"' if is_del else ""
+            out.append(f"<tr{tr_cls}>")
             for c in cols:
                 v = r.get(c, "")
+                strike_cls = " wk-strike" if (is_del and c not in ("구분", "신규", "상태", "이름")) else ""
                 if c == status_col:
                     out.append(f"<td>{_status_badge_html(v)}</td>")
-                elif c == "신규":
-                    out.append(f'<td>{"<span class=\'wk-badge new\'>NEW</span>" if v else ""}</td>')
+                elif c in ("구분", "신규") and status_col != c:
+                    out.append(f"<td>{_change_badge_html(v, 'wk-badge')}</td>")
                 elif c in wrap_cols:
-                    out.append(f'<td class="wk-prog">{escape(str(v)) if v else "-"}</td>')
+                    out.append(f'<td class="wk-prog{strike_cls}">{escape(str(v)) if v else "-"}</td>')
                 else:
-                    out.append(f"<td>{escape(str(v)) if v not in (None, '') else '-'}</td>")
+                    td_attr = f' class="{strike_cls.strip()}"' if strike_cls else ""
+                    out.append(f"<td{td_attr}>{escape(str(v)) if v not in (None, '') else '-'}</td>")
             out.append("</tr>")
     out.append("</tbody></table></div>")
     return "".join(out)
@@ -5153,19 +5204,21 @@ def _month_short(label):
 
 def _rows_html(items, cols):
     """표 본문(tbody 안에 들어갈 <tr>들). 한 줄이 페이지 중간에서 잘리지 않도록 tr 에 'rpt-row' 클래스를 둡니다.
-    '상태' 칸은 화면(팀 현황) 표와 똑같이 색깔 알약 배지로, '신규' 칸은 빨간 NEW 배지로 그립니다.
+    '상태' 칸은 화면(팀 현황) 표와 똑같이 색깔 알약 배지로, '구분' 칸은 변경 배지(신규/갱신/연기/전환)로 그립니다.
     '오픈예상월'은 인쇄에서만 '26.11'처럼 축약하고, '진행경과'는 너무 길면 글자수를 제한합니다."""
     if not items:
         return f'<tr class="rpt-row"><td colspan="{len(cols)}" style="text-align:center;color:#999;">해당 사항 없음</td></tr>'
     out = []
     for it in items:
+        if it.get("_deleted"):
+            continue
         cells = []
         for c in cols:
             v = it.get(c, "")
             if c == "상태":
                 cells.append(f"<td>{_print_badge_html(v)}</td>")
-            elif c == "신규":
-                cells.append(f'<td>{"<span class=\'rpt-badge new\'>NEW</span>" if v else ""}</td>')
+            elif c in ("구분", "신규"):
+                cells.append(f"<td>{_change_badge_html(v, 'rpt-badge')}</td>")
             elif c == "오픈예상월":
                 cells.append(f"<td>{escape(str(_month_short(v) or '-'))}</td>")
             elif c == "진행경과":
@@ -5182,7 +5235,7 @@ def _rows_html(items, cols):
 # 인쇄 표 칸별 기본 폭(%). 글자가 원래 짧은 칸(부문/지역/오픈예상월 등)은 좁게 고정해 두고,
 # 남는 공간을 전부 '진행경과'로 몰아줘서 긴 글이 있어도 칸이 찌그러지지 않게 합니다.
 # 여기 없는 칸은 7%를 기본값으로 쓰고, '진행경과'는 나머지 전부를 가져갑니다.
-PRINT_COL_PCT = {"신규": 5, "상태": 6.5, "이름": 6, "오픈예상월": 5.5, "물건명": 10, "부문": 5.5, "지역": 5.5,
+PRINT_COL_PCT = {"구분": 5.5, "신규": 5, "상태": 6.5, "이름": 6, "오픈예상월": 5.5, "물건명": 10, "부문": 5.5, "지역": 5.5,
                  "운영형태": 6.5, "상권대분류": 7.5, "예상매출(천원)": 7, "예상손익(천원)": 7,
                  "추진주체": 7, "최초등록주차": 7, "진행주수": 5}
 
@@ -5284,10 +5337,11 @@ def _weekly_print_html(week_label, section1, section2, notes, opened_year=None, 
     # 덜 중요한 세부상권/추진주체는 두 표 모두에서 빼고, 최초등록주차는 이미 결론이 난 '오픈확정·계약완료'
     # 표에서만 빼서(화면과 동일한 기준) 그 공간을 진행경과 쪽에 더 몰아줍니다. '추진 물건' 표에는 이번 주
     # 새로 등록된 물건을 바로 알 수 있도록 '신규' 칸을 넣습니다.
-    s1_cols = ["상태", "이름", "오픈예상월", "물건명", "부문", "지역", "운영형태", "상권대분류",
+    s1_cols = ["구분", "상태", "이름", "오픈예상월", "물건명", "부문", "지역", "운영형태", "상권대분류",
                "예상매출(천원)", "예상손익(천원)", "추진주체", "진행경과"]
-    s2_cols = ["신규", "상태", "이름", "오픈예상월", "물건명", "부문", "지역", "운영형태", "상권대분류",
+    s2_cols = ["구분", "상태", "이름", "오픈예상월", "물건명", "부문", "지역", "운영형태", "상권대분류",
                "예상매출(천원)", "예상손익(천원)", "최초등록주차", "진행주수", "진행경과"]
+    section2_clean = [it for it in section2 if not it.get("_deleted")]
 
     month_grid = _month_cards_html(section1, opened_year=opened_year, confirmed_n=confirmed_n)
     s1_head = "".join(f"<th>{_th_label(c)}</th>" for c in s1_cols)
@@ -5318,11 +5372,14 @@ def _weekly_print_html(week_label, section1, section2, notes, opened_year=None, 
     table.rpt td.pg {{ text-align:left; word-break:break-word; line-height:1.4; }}
     table.rpt tbody tr:nth-child(even) td {{ background:#fafbfd; }}
     table.rpt tbody tr:last-child td {{ border-bottom:none; }}
-    .rpt-badge {{ display:inline-block; font-size:10.5px; font-weight:800; border-radius:999px; padding:2px 10px; white-space:nowrap; }}
+    .rpt-badge {{ display:inline-block; font-size:10px; font-weight:800; border-radius:999px; padding:2px 8px; white-space:nowrap; }}
     .rpt-badge.open {{ background:#e3f3ec; color:#0b9a6a; }}
     .rpt-badge.done {{ background:#e8edfb; color:#2c4a8a; }}
     .rpt-badge.prog {{ background:#fef1df; color:#b25e00; }}
     .rpt-badge.new {{ background:#ffe3e3; color:#d0143c; }}
+    .rpt-badge.upd {{ background:#e6f0ff; color:#1d5bd6; }}
+    .rpt-badge.delay {{ background:#fff0d9; color:#c25900; }}
+    .rpt-badge.prom {{ background:#dff7ec; color:#087f5b; }}
     ul {{ font-size:13px; line-height:1.6; margin:4px 0; }}
     .page2 {{ margin-top: 10px; }}
     /* 월별 오픈 예정 현황: 월별 카드. 임원 보고용이라 물건이 없는 달도 다른 달과 똑같은 테두리·배경·
@@ -5384,7 +5441,7 @@ def _weekly_print_html(week_label, section1, section2, notes, opened_year=None, 
     </div>
     <div class="page page2">
       <h2>3) 추진 물건</h2>
-      <div class="rpt-wrap"><table class="rpt">{s2_colgroup}<thead><tr>{s2_head}</tr></thead><tbody>{_rows_html(section2, s2_cols)}</tbody></table></div>
+      <div class="rpt-wrap"><table class="rpt">{s2_colgroup}<thead><tr>{s2_head}</tr></thead><tbody>{_rows_html(section2_clean, s2_cols)}</tbody></table></div>
     </div>
     </body></html>
     """
@@ -5588,6 +5645,283 @@ def _render_admin_team_editor(get_gc, D, sel, section1, section2, all_candidates
             st.rerun()
 
 
+def _norm_pipeline_item_key(name):
+    return re.sub(r"\s+", "", str(name or "").strip()).lower()
+
+
+def _compute_team_week_changes(records, sel, D, managers, section1, section2):
+    """선택 주차(sel)와 각 담당자의 직전 제출 주차를 비교해
+    1) 오픈확정·계약완료 표(rows1), 2) 추진물건 표(rows2 + 취소선 삭제행), 3) 전주 대비 변경사항 요약을 생성합니다."""
+    sel_key = wk_parse(sel) or (9999, 99, 99)
+    opened_master_keys = {
+        _norm_pipeline_item_key(m.get("name", ""))
+        for m in ((D or {}).get("masters") or []) if m.get("name")
+    }
+
+    # 담당자별 제출/물건 존재 주차 목록(<= sel)
+    wks_by_owner = {}
+    for r in records:
+        if r.get("유형") not in ("추진물건", "제출완료"):
+            continue
+        ow = str(r.get("이름") or "").strip()
+        wc = str(r.get("주차코드") or "").strip()
+        wk_t = wk_parse(wc)
+        if ow and wk_t and wk_t <= sel_key:
+            wks_by_owner.setdefault(ow, set()).add(wc)
+
+    sorted_wks_by_owner = {
+        ow: sorted(wcs, key=lambda c: wk_parse(c))
+        for ow, wcs in wks_by_owner.items()
+    }
+    prev_wk_by_owner = {}
+    for ow, wlist in sorted_wks_by_owner.items():
+        lt = [w for w in wlist if wk_parse(w) < sel_key]
+        prev_wk_by_owner[ow] = lt[-1] if lt else None
+
+    # 직전 주차의 추진물건 / 확정물건 맵 구성
+    prev_prog_by_owner = {}
+    prev_done_by_owner = {}
+    prev_all_prog_keys = set()
+    for r in records:
+        if r.get("유형") != "추진물건":
+            continue
+        ow = str(r.get("이름") or "").strip()
+        wc = str(r.get("주차코드") or "").strip()
+        if not ow or wc != prev_wk_by_owner.get(ow):
+            continue
+        d = _parse_item_json(r.get("추진물건", ""))
+        nm = str(d.get("물건명") or "").strip()
+        nk = _norm_pipeline_item_key(nm)
+        if not nk:
+            continue
+        if r.get("상태") in ("오픈확정", "계약완료"):
+            prev_done_by_owner.setdefault(ow, {})[nk] = (r, d)
+        else:
+            prev_prog_by_owner.setdefault(ow, {})[nk] = (r, d)
+            prev_all_prog_keys.add(nk)
+
+    # sel 주차의 전체 팀 확정/완료 물건 키 (공동추진 물건이 타 담당자 명의로 확정 전환된 경우 삭제 오판 방지)
+    all_sel_done_keys = set()
+    cur_prog_keys_by_owner = {}
+    for r in records:
+        if r.get("유형") != "추진물건" or str(r.get("주차코드") or "").strip() != sel:
+            continue
+        ow = str(r.get("이름") or "").strip()
+        d = _parse_item_json(r.get("추진물건", ""))
+        nk = _norm_pipeline_item_key(d.get("물건명"))
+        if not nk:
+            continue
+        if r.get("상태") in ("오픈확정", "계약완료"):
+            all_sel_done_keys.add(nk)
+        elif ow:
+            cur_prog_keys_by_owner.setdefault(ow, set()).add(nk)
+
+    # 담당자·주차·물건키별 (진행경과, 오픈예상월) 히스토리 (연속 미갱신 주수 계산용)
+    hist_sig_map = {}
+    for r in records:
+        if r.get("유형") != "추진물건" or r.get("상태") != "추진물건":
+            continue
+        ow = str(r.get("이름") or "").strip()
+        wc = str(r.get("주차코드") or "").strip()
+        if not ow or not wc:
+            continue
+        d = _parse_item_json(r.get("추진물건", ""))
+        nk = _norm_pipeline_item_key(d.get("물건명"))
+        if nk:
+            hist_sig_map[(ow, wc, nk)] = (
+                str(d.get("진행경과") or "").strip(),
+                str(d.get("오픈예상월") or "").strip(),
+            )
+
+    promoted_items = []
+    new_prog_items = []
+    initial_prog_items = []
+    updated_items = []
+    delayed_items = []
+    deleted_items = []
+    unupdated_3w_items = []
+
+    # 1) 오픈확정 · 계약완료 행 구성
+    rows1 = []
+    for r in section1:
+        ow = str(r.get("이름") or "").strip()
+        d = _parse_item_json(r.get("추진물건", ""))
+        nm = str(d.get("물건명") or "").strip()
+        nk = _norm_pipeline_item_key(nm)
+        pw = prev_wk_by_owner.get(ow)
+        tag1 = ""
+        if pw is None:
+            if (r.get("최초등록주차") or "").strip() == sel:
+                tag1 = "신규"
+        else:
+            p_prog = prev_prog_by_owner.get(ow, {})
+            p_done = prev_done_by_owner.get(ow, {})
+            if nk in p_prog or (nk not in p_done and nk in prev_all_prog_keys):
+                tag1 = "전환"
+                promoted_items.append((ow, nm, f"추진 → {r.get('상태', '')}"))
+            elif nk not in p_done:
+                tag1 = "신규"
+                promoted_items.append((ow, nm, f"{r.get('상태', '')} 신규"))
+            else:
+                prev_r, prev_d = p_done[nk]
+                pm, cm = str(prev_d.get("오픈예상월") or "").strip(), str(d.get("오픈예상월") or "").strip()
+                pym, cym = _month_sort_key(pm), _month_sort_key(cm)
+                if pym != (9999, 99) and cym != (9999, 99) and cym > pym:
+                    tag1 = "연기"
+                elif (pm, str(prev_d.get("진행경과") or "").strip(), prev_r.get("상태")) != (
+                    cm, str(d.get("진행경과") or "").strip(), r.get("상태")
+                ):
+                    tag1 = "갱신"
+        rows1.append({"구분": tag1, **_item_view(r)})
+
+    # 2) 추진물건 행 구성
+    rows2 = []
+    for r in section2:
+        ow = str(r.get("이름") or "").strip()
+        d = _parse_item_json(r.get("추진물건", ""))
+        nm = str(d.get("물건명") or "").strip()
+        nk = _norm_pipeline_item_key(nm)
+        pw = prev_wk_by_owner.get(ow)
+        tag2 = ""
+        if pw is None:
+            if (r.get("최초등록주차") or "").strip() == sel:
+                tag2 = "신규"
+                initial_prog_items.append((ow, nm))
+        else:
+            prev_pair = prev_prog_by_owner.get(ow, {}).get(nk) or prev_done_by_owner.get(ow, {}).get(nk)
+            if prev_pair is None:
+                tag2 = "신규"
+                new_prog_items.append((ow, nm))
+            else:
+                _, prev_d = prev_pair
+                pm, cm = str(prev_d.get("오픈예상월") or "").strip(), str(d.get("오픈예상월") or "").strip()
+                pym, cym = _month_sort_key(pm), _month_sort_key(cm)
+                pp, cp = str(prev_d.get("진행경과") or "").strip(), str(d.get("진행경과") or "").strip()
+                ps, cs = _item_num(prev_d.get("예상매출(천원)")), _item_num(d.get("예상매출(천원)"))
+                ppl, cpl = _item_num(prev_d.get("예상손익(천원)")), _item_num(d.get("예상손익(천원)"))
+                pt, ct = str(prev_d.get("운영형태") or "").strip(), str(d.get("운영형태") or "").strip()
+                pco = _norm_co_managers(prev_d.get("공동담당자"), ow)
+                cco = _norm_co_managers(d.get("공동담당자"), ow)
+
+                if pym != (9999, 99) and cym != (9999, 99) and cym > pym:
+                    tag2 = "연기"
+                    delayed_items.append((ow, nm, f"{_month_short(pm)}→{_month_short(cm)}"))
+                elif (cm, cp, cs, cpl, ct, cco) != (pm, pp, ps, ppl, pt, pco):
+                    tag2 = "갱신"
+                    chg_parts = []
+                    if cm != pm:
+                        chg_parts.append(f"오픈월 {_month_short(pm) or '미정'}→{_month_short(cm) or '미정'}")
+                    if cp != pp:
+                        chg_parts.append("경과 갱신")
+                    if (cs, cpl) != (ps, ppl):
+                        chg_parts.append("매출·손익 수정")
+                    if ct != pt or cco != pco:
+                        chg_parts.append("조건·담당 변경")
+                    updated_items.append((ow, nm, ", ".join(chg_parts) or "내용 갱신"))
+                else:
+                    tag2 = ""
+                    # 연속 미갱신 주수(복붙 주수) 산출
+                    cur_sig = (cp, cm)
+                    streak = 0
+                    for w_hist in reversed(sorted_wks_by_owner.get(ow, [])):
+                        if hist_sig_map.get((ow, w_hist, nk)) == cur_sig:
+                            streak += 1
+                        else:
+                            break
+                    if streak >= 3:
+                        unupdated_3w_items.append((ow, nm, streak))
+
+        rows2.append(_item_view_with_weeks(r, sel, change_tag=tag2))
+
+    # 3) 이번 주차에 담당자가 삭제(제외)한 추진물건 취소선 행 생성
+    #    (반드시 해당 담당자가 sel 주차 보고를 실제 제출한 경우에만 비교하여 미제출자를 삭제로 오판하지 않음)
+    submitted_owners_in_sel = {
+        str(r.get("이름") or "").strip() for r in records
+        if str(r.get("주차코드") or "").strip() == sel and r.get("유형") in ("제출완료", "추진물건")
+    }
+    deleted_rows2 = []
+    for ow, p_map in prev_prog_by_owner.items():
+        if ow not in submitted_owners_in_sel:
+            continue
+        pw = prev_wk_by_owner.get(ow)
+        cur_keys = cur_prog_keys_by_owner.get(ow, set())
+        for nk, (prev_r, prev_d) in p_map.items():
+            co_prev = _norm_co_managers(prev_d.get("공동담당자"), ow)
+            in_mgr_filter = (not managers) or (ow in managers) or any(m in managers for m in co_prev)
+            if not in_mgr_filter:
+                continue
+            if nk not in cur_keys and nk not in all_sel_done_keys and nk not in opened_master_keys:
+                del_view = _item_view_with_weeks(prev_r, pw or sel, change_tag="삭제")
+                del_view["_deleted"] = True
+                deleted_rows2.append(del_view)
+                deleted_items.append((ow, str(prev_d.get("물건명") or "-").strip()))
+
+    return {
+        "rows1": rows1,
+        "rows2_screen": rows2 + deleted_rows2,
+        "rows2_print": rows2,
+        "promoted": promoted_items,
+        "new_prog": new_prog_items,
+        "initial_prog": initial_prog_items,
+        "updated": updated_items,
+        "delayed": delayed_items,
+        "deleted": deleted_items,
+        "unupdated_3w": unupdated_3w_items,
+    }
+
+
+def _render_team_change_banner_html(diff):
+    """팀 현황 상단 1줄 변동 요약 배너 HTML."""
+    pills = []
+    if diff["promoted"]:
+        pills.append(f'<span class="wk-chg-pill prom">🎉 확정·계약 전환 <em>{len(diff["promoted"])}건</em></span>')
+    if diff["new_prog"]:
+        pills.append(f'<span class="wk-chg-pill new">🆕 신규 발굴 <em>{len(diff["new_prog"])}건</em></span>')
+    elif diff["initial_prog"]:
+        pills.append(f'<span class="wk-chg-pill">📋 초기 기준 등록 <em>{len(diff["initial_prog"])}건</em></span>')
+    if diff["updated"]:
+        pills.append(f'<span class="wk-chg-pill upd">✏️ 내용 갱신 <em>{len(diff["updated"])}건</em></span>')
+    if diff["delayed"]:
+        pills.append(f'<span class="wk-chg-pill delay">⏳ 오픈월 연기 <em>{len(diff["delayed"])}건</em></span>')
+    if diff["deleted"]:
+        pills.append(f'<span class="wk-chg-pill del">🗑️ 추진 제외(삭제) <em>{len(diff["deleted"])}건</em></span>')
+    if not pills:
+        pills.append('<span class="wk-chg-pill">전주 대비 물건 변동 없음 (제출 대기 또는 동일 유지)</span>')
+    return '<div class="wk-chg-banner"><b class="ttl">📊 전주 대비 변동 요약</b>' + "".join(pills) + "</div>"
+
+
+def _render_team_change_detail_html(diff):
+    """추진 물건 표 하단에 무엇이 바뀌고 삭제되었는지 한눈에 보여주는 상세 요약 박스 HTML."""
+    lines = []
+    if diff["promoted"]:
+        txt = ", ".join(f"<b>{escape(o)} · {escape(n)}</b>({escape( how )})" for o, n, how in diff["promoted"])
+        lines.append(f"<li>🎉 <b>확정·계약 전환 ({len(diff['promoted'])}건):</b> {txt}</li>")
+    if diff["new_prog"]:
+        txt = ", ".join(f"<b>{escape(o)} · {escape(n)}</b>" for o, n in diff["new_prog"])
+        lines.append(f"<li>🆕 <b>신규 추진 등록 ({len(diff['new_prog'])}건):</b> {txt}</li>")
+    if diff["delayed"]:
+        txt = ", ".join(f"<b>{escape(o)} · {escape(n)}</b>(오픈예상월 {escape(sl)})" for o, n, sl in diff["delayed"])
+        lines.append(f"<li>⏳ <b>오픈예상월 연기 ({len(diff['delayed'])}건):</b> {txt}</li>")
+    if diff["updated"]:
+        shown = diff["updated"][:10]
+        extra = f" 외 {len(diff['updated']) - 10}건" if len(diff["updated"]) > 10 else ""
+        txt = ", ".join(f"<b>{escape(o)} · {escape(n)}</b>({escape(dtl)})" for o, n, dtl in shown) + extra
+        lines.append(f"<li>✏️ <b>내용 갱신 ({len(diff['updated'])}건):</b> {txt}</li>")
+    if diff["deleted"]:
+        txt = ", ".join(f"<b>{escape(o)} · {escape(n)}</b>" for o, n in diff["deleted"])
+        lines.append(f"<li>🗑️ <b>추진 제외 · 삭제 ({len(diff['deleted'])}건):</b> {txt} <span style='color:#6b7a99;'>(위 표 하단에 취소선으로 이번 주차만 표시되며 인쇄본에서는 자동 제외됩니다)</span></li>")
+    if diff["unupdated_3w"]:
+        txt = ", ".join(f"<b>{escape(o)} · {escape(n)}</b>({w}주 연속 동일)" for o, n, w in diff["unupdated_3w"])
+        lines.append(f"<li>👻 <b>3주 이상 미갱신(동일 문구 유지) 물건 ({len(diff['unupdated_3w'])}건):</b> {txt}</li>")
+
+    if not lines:
+        if diff["initial_prog"]:
+            return (
+                '<div class="wk-chg-box"><div class="wk-chg-h">📌 전주 대비 변경사항</div>'
+                f'이번 주차는 초기 기준 등록 주차({len(diff["initial_prog"])}건)입니다. 다음 주차 제출분부터 신규·내용갱신·일정연기·삭제 내역이 이곳에 자동 요약됩니다.</div>'
+            )
+        return ""
+    return '<div class="wk-chg-box"><div class="wk-chg-h">📌 전주 대비 변경사항 상세</div><ul>' + "".join(lines) + "</ul></div>"
 def _render_weekly_team(get_gc, D, login_members, team_display_members, records, cur_code, cur_label,
                         is_admin=False, admin_name=""):
     # 담당자 목록: 로그인 시트(현재 실제 팀원) 기준이 기본이지만, 테스트 계정 등
@@ -5645,7 +5979,6 @@ def _render_weekly_team(get_gc, D, login_members, team_display_members, records,
     section1 = [r for r in records if r.get("유형") == "추진물건" and r.get("주차코드", "").strip() == sel
                 and r.get("상태") in ("오픈확정", "계약완료") and (not managers or r.get("이름", "").strip() in managers)]
     section1.sort(key=lambda r: _month_sort_key(_parse_item_json(r.get("추진물건", "")).get("오픈예상월")))
-    rows1 = [_item_view(r) for r in section1]
 
     def _in_managers(r):
         if not managers:
@@ -5662,7 +5995,11 @@ def _render_weekly_team(get_gc, D, login_members, team_display_members, records,
         _month_sort_key(_parse_item_json(r.get("추진물건", "")).get("오픈예상월")),
         -_weeks_between(r.get("최초등록주차") or sel, sel),
     ))
-    rows2 = [_item_view_with_weeks(r, sel) for r in section2]
+
+    diff_bundle = _compute_team_week_changes(records, sel, D, managers, section1, section2)
+    rows1 = diff_bundle["rows1"]
+    rows2_screen = diff_bundle["rows2_screen"]
+    rows2_print = diff_bundle["rows2_print"]
 
     edit_toggle_key = f"wk_adm_edit_mode_{sel}"
     if st.session_state.pop(f"_close_adm_edit_{sel}", False):
@@ -5688,10 +6025,11 @@ def _render_weekly_team(get_gc, D, login_members, team_display_members, records,
         for k in (f"wk_adm_s1_{sel}", f"wk_adm_m1_{sel}", f"wk_adm_s2_{sel}", f"wk_adm_m2_{sel}", f"wk_adm_sig_{sel}"):
             st.session_state.pop(k, None)
 
+        if rows1 or rows2_screen:
+            st.markdown(_render_team_change_banner_html(diff_bundle), unsafe_allow_html=True)
+
         st.markdown("##### 1) 오픈확정 · 계약완료 물건")
         if rows1:
-            # 오픈확정·계약완료 물건은 이미 결론이 난 물건이라 '최초등록주차'가 큰 의미가 없어서 표에서 뺍니다
-            # (추진 물건 표에는 진행 기간 관리를 위해 그대로 남겨 둡니다).
             s1_cols = [c for c in rows1[0].keys() if c != "최초등록주차"]
             st.markdown(_wk_table_html(rows1, s1_cols, status_col="상태", wrap_cols=("진행경과",)),
                         unsafe_allow_html=True)
@@ -5699,13 +6037,13 @@ def _render_weekly_team(get_gc, D, login_members, team_display_members, records,
             st.caption("해당 사항 없음")
 
         st.markdown("##### 2) 추진 물건")
-        if rows2:
-            s2_cols = list(rows2[0].keys())
-            st.markdown(_wk_table_html(rows2, s2_cols, status_col="상태", wrap_cols=("진행경과",)),
+        if rows2_screen:
+            s2_cols = [c for c in rows2_screen[0].keys() if not c.startswith("_")]
+            st.markdown(_wk_table_html(rows2_screen, s2_cols, status_col="상태", wrap_cols=("진행경과",)),
                         unsafe_allow_html=True)
-            stale = [r for r in rows2 if r["진행주수"] >= 4]
-            if stale:
-                st.warning(":material/warning: 4주 이상 그대로인 물건: " + ", ".join(f"{r['이름']}·{r['물건명']}" for r in stale))
+            chg_detail_html = _render_team_change_detail_html(diff_bundle)
+            if chg_detail_html:
+                st.markdown(chg_detail_html, unsafe_allow_html=True)
         else:
             st.caption("해당 사항 없음")
 
@@ -5748,7 +6086,7 @@ def _render_weekly_team(get_gc, D, login_members, team_display_members, records,
                "1페이지(월별 오픈 현황 + 계약완료·오픈확정 물건) / 2페이지(추진 물건)로 나뉜 인쇄 대화상자가 열립니다. "
                "(브라우저 자체 인쇄 기능 대신 꼭 이 안의 버튼을 눌러주세요 - 그래야 디자인이 그대로 인쇄됩니다)")
     with st.expander("인쇄용 보기 열기"):
-        html = _weekly_print_html(label_of.get(sel, sel), rows1, rows2, notes,
+        html = _weekly_print_html(label_of.get(sel, sel), rows1, rows2_print, notes,
                                    opened_year=opened_year, confirmed_n=confirmed_n)
         components.html(html, height=750, scrolling=True)
 
@@ -5827,7 +6165,9 @@ def _render_weekly_plan(login_members, team_display_members, records, cur_code, 
 
 
 _INS_LEAVE_KWS = ("휴가", "연차", "반차", "휴무", "공가", "병가", "검진")
-_INS_OFFICE_KWS = ("내근", "사무실", "본사", "주간회의", "팀회의", "서류", "품의", "제안서", "보고서", "정리", "검토", "재택", "교육")
+# 사옥·지역사무실·재택 거점 키워드: '역삼사무실 방문', '부산사무실 서류 준비'처럼 '방문'/'입찰'과 함께 적혀도 내근으로 우선 판정
+_INS_OFFICE_HUB_KWS = ("GS타워", "강남타워", "강서타워", "사무실", "재택")
+_INS_OFFICE_KWS = ("내근", "본사", "주간회의", "팀회의", "서류", "품의", "제안서", "보고서", "정리", "검토", "교육")
 _INS_FIELD_KWS = ("출장", "미팅", "현장", "방문", "실사", "답사", "면담", "협의", "현설", "설명회", "입찰", "투찰", "계약", "오픈", "개점", "외근", "임장")
 
 
@@ -5838,6 +6178,9 @@ def _classify_sched_slot(text):
         return None
     if any(k in s for k in _INS_LEAVE_KWS):
         return "leave"
+    s_compact = re.sub(r"\s+", "", s).upper()
+    if any(k.upper() in s_compact for k in _INS_OFFICE_HUB_KWS):
+        return "office"
     if any(k in s for k in _INS_FIELD_KWS):
         return "field"
     if any(k in s for k in _INS_OFFICE_KWS):
@@ -5913,26 +6256,33 @@ def _extract_past_schedule_phrases(text, today, max_hits=2):
 
 
 def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_rows=None, D=None):
-    """특정 담당자의 주간 업무보고·활동계획(일정)·입찰 참여 이력을 종합 분석해 정량 지표와 이미지4 스타일 브리핑을 생성합니다."""
+    """특정 담당자의 주간 업무보고·활동계획(일정)·출점 원장을 종합 분석해 5단계 진단과 4단 현황 브리핑을 생성합니다."""
     mgr = str(mgr_name or "").strip()
     sorted_wks = sorted([w for w in target_weeks if wk_parse(w)], key=lambda c: wk_parse(c))
     wk_set = set(sorted_wks)
+    cur_key = wk_parse(cur_code) or (9999, 99, 99)
 
     my_sub_wks = sorted({
         r.get("주차코드", "").strip() for r in records
         if r.get("유형") == "제출완료" and r.get("이름", "").strip() == mgr and r.get("주차코드", "").strip() in wk_set
     }, key=lambda c: wk_parse(c))
 
-    my_item_rows = [
+    # 전체 기간(all_my_wks) 기준 첫 등록 주차를 파악해 '첫 주 일괄 등록 물건'이 신규 발굴로 부풀려지는 착시를 보정
+    all_my_item_rows = [
         r for r in records
-        if r.get("유형") == "추진물건" and r.get("이름", "").strip() == mgr and r.get("주차코드", "").strip() in wk_set
+        if r.get("유형") == "추진물건" and r.get("이름", "").strip() == mgr
+        and wk_parse(r.get("주차코드", "")) and wk_parse(r.get("주차코드", "")) <= cur_key
     ]
-    item_wks = sorted({r.get("주차코드", "").strip() for r in my_item_rows if wk_parse(r.get("주차코드", ""))},
-                      key=lambda c: wk_parse(c))
+    all_my_wks = sorted({r.get("주차코드", "").strip() for r in all_my_item_rows}, key=lambda c: wk_parse(c))
+    first_ever_wk = all_my_wks[0] if all_my_wks else None
+
+    my_item_rows = [r for r in all_my_item_rows if r.get("주차코드", "").strip() in wk_set]
+    item_wks = sorted({r.get("주차코드", "").strip() for r in my_item_rows}, key=lambda c: wk_parse(c))
 
     # 가장 최신 파이프라인 스냅샷 주차 (이번 주 아직 미제출이어도 직전 제출 주차 물건을 기준으로 현재 상태 진단)
-    snap_wk = item_wks[-1] if item_wks else (my_sub_wks[-1] if my_sub_wks else cur_code)
-    snap_own = [r for r in my_item_rows if r.get("주차코드", "").strip() == snap_wk]
+    snap_wk = item_wks[-1] if item_wks else (all_my_wks[-1] if all_my_wks else (my_sub_wks[-1] if my_sub_wks else cur_code))
+    snap_key = wk_parse(snap_wk) or cur_key
+    snap_own = [r for r in all_my_item_rows if r.get("주차코드", "").strip() == snap_wk]
 
     # 공동담당자로 참여 중인 타인 주담당 활성 물건 수집
     co_active = []
@@ -5946,20 +6296,22 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
     prog_own = [r for r in snap_own if r.get("상태") == "추진물건"]
     done_own = [r for r in snap_own if r.get("상태") in ("오픈확정", "계약완료")]
 
-    # 기간 내 신규 발굴 건수 (최초등록주차가 조회 기간 내에 속한 고유 물건명 수)
-    new_names = set()
-    all_seen_done_names = set()
-    for r in my_item_rows:
+    # 초기 기준 등록 물건 vs 2회차 이후 순수 신규 발굴 물건 분리
+    initial_names = set()
+    true_new_names = set()
+    for r in all_my_item_rows:
         d = _parse_item_json(r.get("추진물건", ""))
         nm = str(d.get("물건명") or "").strip()
         if not nm:
             continue
-        if r.get("최초등록주차", "").strip() in wk_set:
-            new_names.add(nm)
-        if r.get("상태") in ("오픈확정", "계약완료"):
-            all_seen_done_names.add(nm)
+        fw = (r.get("최초등록주차") or r.get("주차코드") or "").strip()
+        if first_ever_wk and (fw == first_ever_wk or r.get("주차코드", "").strip() == first_ever_wk):
+            initial_names.add(nm)
+        elif fw in wk_set and nm not in initial_names:
+            true_new_names.add(nm)
+    is_initial_only = (len(all_my_wks) <= 1)
 
-    # 연속 제출 주차 간 이월 물건의 '진행경과·상태' 실질 업데이트율 계산
+    # 연속 제출 주차 간 이월 물건의 실질 업데이트율 산출
     carry_total, carry_updated = 0, 0
     unchanged_latest_names = []
     for idx in range(1, len(item_wks)):
@@ -5970,76 +6322,171 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
                 d = _parse_item_json(r.get("추진물건", ""))
                 nm = str(d.get("물건명") or "").strip()
                 if nm:
-                    prev_map[nm] = (r.get("상태", ""), str(d.get("진행경과") or "").strip(), str(d.get("오픈예상월") or "").strip())
+                    prev_map[_norm_pipeline_item_key(nm)] = (
+                        r.get("상태", ""),
+                        str(d.get("진행경과") or "").strip(),
+                        str(d.get("오픈예상월") or "").strip(),
+                        _item_num(d.get("예상매출(천원)")),
+                        _item_num(d.get("예상손익(천원)")),
+                    )
         for r in my_item_rows:
             if r.get("주차코드", "").strip() == w_now:
                 d = _parse_item_json(r.get("추진물건", ""))
                 nm = str(d.get("물건명") or "").strip()
-                if nm and nm in prev_map:
+                nk = _norm_pipeline_item_key(nm)
+                if nk and nk in prev_map:
                     carry_total += 1
-                    cur_sig = (r.get("상태", ""), str(d.get("진행경과") or "").strip(), str(d.get("오픈예상월") or "").strip())
-                    if cur_sig != prev_map[nm]:
+                    cur_sig = (
+                        r.get("상태", ""),
+                        str(d.get("진행경과") or "").strip(),
+                        str(d.get("오픈예상월") or "").strip(),
+                        _item_num(d.get("예상매출(천원)")),
+                        _item_num(d.get("예상손익(천원)")),
+                    )
+                    if cur_sig != prev_map[nk]:
                         carry_updated += 1
                     elif idx == len(item_wks) - 1 and r.get("상태") == "추진물건":
                         unchanged_latest_names.append(nm)
     update_rate = (carry_updated / carry_total * 100.0) if carry_total > 0 else None
 
-    # 추진 기간·상권·추진주체·오픈임박 미확정·장기 체류(6주+) 분석
+    # 직전 제출 주차(prev_snap_wk) 대비 최신 스냅샷(snap_wk) 상세 변동 추적 (확정전환 / 신규 / 갱신·연기 / 포기·삭제)
+    wks_before_snap = [w for w in all_my_wks if wk_parse(w) < snap_key]
+    prev_snap_wk = wks_before_snap[-1] if wks_before_snap else None
+    opened_master_keys = {
+        _norm_pipeline_item_key(m.get("name", ""))
+        for m in ((D or {}).get("masters") or []) if m.get("name")
+    }
+    all_snap_done_keys = {
+        _norm_pipeline_item_key(_parse_item_json(r.get("추진물건", "")).get("물건명"))
+        for r in records
+        if r.get("유형") == "추진물건" and r.get("주차코드", "").strip() == snap_wk and r.get("상태") in ("오픈확정", "계약완료")
+    }
+
+    recent_promoted = []   # [(물건명, 상태표기)]
+    recent_new_prog = []   # [물건명]
+    recent_updated = []    # [(물건명, 변경요약)]
+    recent_delayed = []    # [(물건명, '1월→3월')]
+    recent_deleted = []    # [물건명]
+
+    if prev_snap_wk:
+        prev_rows = [r for r in all_my_item_rows if r.get("주차코드", "").strip() == prev_snap_wk]
+        prev_prog_map, prev_done_map = {}, {}
+        for r in prev_rows:
+            d = _parse_item_json(r.get("추진물건", ""))
+            nm = str(d.get("물건명") or "").strip()
+            nk = _norm_pipeline_item_key(nm)
+            if not nk:
+                continue
+            if r.get("상태") in ("오픈확정", "계약완료"):
+                prev_done_map[nk] = (r, d)
+            else:
+                prev_prog_map[nk] = (r, d)
+
+        cur_prog_keys = set()
+        for r in done_own:
+            d = _parse_item_json(r.get("추진물건", ""))
+            nm = str(d.get("물건명") or "").strip()
+            nk = _norm_pipeline_item_key(nm)
+            if not nk:
+                continue
+            if nk in prev_prog_map:
+                recent_promoted.append((nm, f"추진→{r.get('상태', '')}"))
+            elif nk not in prev_done_map:
+                recent_promoted.append((nm, f"{r.get('상태', '')} 신규"))
+
+        for r in prog_own:
+            d = _parse_item_json(r.get("추진물건", ""))
+            nm = str(d.get("물건명") or "").strip()
+            nk = _norm_pipeline_item_key(nm)
+            if not nk:
+                continue
+            cur_prog_keys.add(nk)
+            prev_pair = prev_prog_map.get(nk) or prev_done_map.get(nk)
+            if prev_pair is None:
+                recent_new_prog.append(nm)
+            else:
+                _, pd_old = prev_pair
+                pm, cm = str(pd_old.get("오픈예상월") or "").strip(), str(d.get("오픈예상월") or "").strip()
+                pym, cym = _month_sort_key(pm), _month_sort_key(cm)
+                pp, cp = str(pd_old.get("진행경과") or "").strip(), str(d.get("진행경과") or "").strip()
+                ps, cs = _item_num(pd_old.get("예상매출(천원)")), _item_num(d.get("예상매출(천원)"))
+                ppl, cpl = _item_num(pd_old.get("예상손익(천원)")), _item_num(d.get("예상손익(천원)"))
+                if pym != (9999, 99) and cym != (9999, 99) and cym > pym:
+                    sl = f"{_month_short(pm)}→{_month_short(cm)}"
+                    recent_delayed.append((nm, sl))
+                    recent_updated.append((nm, f"일정연기 {sl}"))
+                elif (cm, cp, cs, cpl) != (pm, pp, ps, ppl):
+                    note_tag = "경과 갱신" if cp != pp else ("오픈월 변경" if cm != pm else "손익·조건 수정")
+                    recent_updated.append((nm, note_tag))
+
+        for nk, (_, pd_old) in prev_prog_map.items():
+            if nk not in cur_prog_keys and nk not in all_snap_done_keys and nk not in opened_master_keys:
+                recent_deleted.append(str(pd_old.get("물건명") or "-").strip())
+
+    # 연속 미갱신(3주+ 동일 문구 유지) 및 장기 체류(6주+)·일정 점검 분석
+    hist_sig = {}
+    for r in all_my_item_rows:
+        if r.get("상태") == "추진물건":
+            d = _parse_item_json(r.get("추진물건", ""))
+            nk = _norm_pipeline_item_key(d.get("물건명"))
+            if nk:
+                hist_sig[(r.get("주차코드", "").strip(), nk)] = (
+                    str(d.get("진행경과") or "").strip(),
+                    str(d.get("오픈예상월") or "").strip(),
+                )
+
     today_dt = datetime.now(KST).date()
     next_m_total = today_dt.year * 12 + (today_dt.month - 1) + 1
     imminent_limit = (next_m_total // 12, (next_m_total % 12) + 1)
 
-    biz_counter = {}
-    rr_cnt, sd_cnt = 0, 0
-    est_sales_list = []
     weeks_list = []
-    stale_items = []      # 6주 이상 장기 체류 추진물건
-    imminent_items = []   # 오픈예상월이 당월~익월인데 아직 '추진물건' 상태인 건
-    overdue_items = []    # 오픈예상월이 이미 지났는데 아직 '추진물건' 상태인 건
-    stale_sched_items = []  # 진행경과 문구 속 일정이 이미 지났는데 예정형으로 남아 있는 건
+    stale_items = []         # 6주 이상 장기 체류 추진물건
+    unchanged_3w_items = []  # 3주 이상 내용 변경 없는 복붙 방치 물건
+    imminent_items = []      # 오픈예상월이 당월~익월인데 아직 '추진물건' 상태인 건
+    overdue_items = []       # 오픈예상월이 이미 지났는데 아직 '추진물건' 상태인 건
+    stale_sched_items = []   # 진행경과 문구 속 일정이 이미 지났는데 예정형으로 남아 있는 건
 
-    for r in (prog_own + done_own):
+    wks_up_to_snap = [w for w in all_my_wks if wk_parse(w) <= snap_key]
+    for r in prog_own:
         d = _parse_item_json(r.get("추진물건", ""))
         nm = str(d.get("물건명") or "").strip()
-        biz = str(d.get("상권대분류") or d.get("세부상권") or "").strip()
-        if biz:
-            biz_counter[biz] = biz_counter.get(biz, 0) + 1
-        prom = str(d.get("추진주체") or "특수개발").strip()
-        if "R&R" in prom.upper():
-            rr_cnt += 1
-        else:
-            sd_cnt += 1
-        sv = _item_num(d.get("예상매출(천원)"))
-        if sv and sv > 0:
-            est_sales_list.append(sv)
+        nk = _norm_pipeline_item_key(nm)
+        w_dur = _weeks_between(r.get("최초등록주차") or snap_wk, cur_code)
+        weeks_list.append(w_dur)
+        if w_dur >= 6:
+            stale_items.append((nm, w_dur))
 
-        if r.get("상태") == "추진물건":
-            w_dur = _weeks_between(r.get("최초등록주차") or snap_wk, cur_code)
-            weeks_list.append(w_dur)
-            if w_dur >= 6:
-                stale_items.append((nm, w_dur))
-            ym_tup = _month_sort_key(d.get("오픈예상월"))
-            if ym_tup != (9999, 99):
-                if ym_tup < (today_dt.year, today_dt.month):
-                    overdue_items.append((nm, str(d.get("오픈예상월") or "")))
-                elif ym_tup <= imminent_limit:
-                    imminent_items.append((nm, str(d.get("오픈예상월") or "")))
-            sched_hits = _extract_past_schedule_phrases(d.get("진행경과"), today_dt)
-            if sched_hits:
-                stale_sched_items.append((nm, sched_hits[0]))
+        cur_s = (str(d.get("진행경과") or "").strip(), str(d.get("오픈예상월") or "").strip())
+        streak = 0
+        for wh in reversed(wks_up_to_snap):
+            if hist_sig.get((wh, nk)) == cur_s:
+                streak += 1
+            else:
+                break
+        if streak >= 3:
+            unchanged_3w_items.append((nm, streak))
+
+        ym_tup = _month_sort_key(d.get("오픈예상월"))
+        if ym_tup != (9999, 99):
+            if ym_tup < (today_dt.year, today_dt.month):
+                overdue_items.append((nm, str(d.get("오픈예상월") or "")))
+            elif ym_tup <= imminent_limit:
+                imminent_items.append((nm, str(d.get("오픈예상월") or "")))
+        sched_hits = _extract_past_schedule_phrases(d.get("진행경과"), today_dt)
+        if sched_hits:
+            stale_sched_items.append((nm, sched_hits[0]))
 
     stale_items.sort(key=lambda x: -x[1])
     avg_weeks = (sum(weeks_list) / len(weeks_list)) if weeks_list else 0.0
     max_weeks = max(weeks_list) if weeks_list else 0
 
-    # 주간 일정(팀 활동계획) 슬롯 패턴 분석 (마감 주간업무보고와 함께 제출되는 차주 활동계획 주차까지 포함)
+    # 주간 일정(팀 활동계획) 슬롯 패턴 분석 (GS타워·강남타워·강서타워·사무실 내근 반영)
     sched_wk_set = wk_set | {wk_next(w) for w in wk_set if wk_next(w)}
     sched_rows = [
         r for r in records
         if r.get("유형") == "일정" and r.get("이름", "").strip() == mgr and r.get("주차코드", "").strip() in sched_wk_set
     ]
     field_slots, office_slots, leave_slots = 0, 0, 0
-    sched_keywords = {}
     for sr in sched_rows:
         try:
             s_dict = json.loads(sr.get("추진물건", "") or "{}")
@@ -6054,110 +6501,215 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
                 office_slots += 1
             elif cat == "leave":
                 leave_slots += 1
-            if cat in ("field", "office"):
-                for kw in ("미팅", "출장", "실사", "입찰", "설명회", "협의", "오픈", "제안서", "계약"):
-                    if kw in txt:
-                        sched_keywords[kw] = sched_keywords.get(kw, 0) + 1
 
     work_slots = field_slots + office_slots
     field_rate = (field_slots / work_slots * 100.0) if work_slots > 0 else None
+    office_rate = (office_slots / work_slots * 100.0) if work_slots > 0 else None
 
-    # 입찰관리 & 올해 오픈 점포 보조 지표 연동
+    # 올해 실오픈 점포('점포마스터') 월별 흐름 집계
     cur_yr = str(today_dt.year)
-    my_bids = [b for b in (bid_rows or []) if b.get("담당자") == mgr and (not b.get("year") or b.get("year") == cur_yr)]
-    bid_win_cnt = sum(1 for b in my_bids if b.get("당사결과") == "낙찰")
-    bid_wait_cnt = sum(1 for b in my_bids if b.get("당사결과") == "진행중")
-    opened_cnt = sum(
-        1 for m in ((D or {}).get("masters") or [])
-        if m.get("manager") == mgr and str(m.get("open_ym", "")).startswith(cur_yr)
+    my_opened_masters = sorted(
+        [m for m in ((D or {}).get("masters") or [])
+         if m.get("manager") == mgr and str(m.get("open_ym", "")).startswith(cur_yr)],
+        key=lambda m: (m.get("open_date", ""), m.get("name", "")),
     )
+    opened_cnt = len(my_opened_masters)
+    open_by_mo = {}
+    for m in my_opened_masters:
+        try:
+            mo_i = int(str(m.get("open_ym", ""))[4:6])
+            open_by_mo.setdefault(mo_i, []).append(m.get("name", ""))
+        except Exception:
+            pass
+    active_open_mos = sorted(open_by_mo.keys())
+    last_open_mo = active_open_mos[-1] if active_open_mos else None
+    last_open_name = open_by_mo[last_open_mo][-1] if last_open_mo else ""
+    open_gap_mos = (today_dt.month - last_open_mo) if last_open_mo is not None else 99
+    recent_2m_open = (opened_cnt > 0 and open_gap_mos <= 1)
+
+    # 1) 확정·완료 물건 요약 데이터 정리
+    sorted_done = sorted(done_own, key=lambda r: _month_sort_key(_parse_item_json(r.get("추진물건", "")).get("오픈예상월")))
+    done_parsed = [(r.get("상태", ""), _parse_item_json(r.get("추진물건", ""))) for r in sorted_done]
+    open_conf_cnt = sum(1 for st_s, _ in done_parsed if st_s == "오픈확정")
+    contract_cnt = sum(1 for st_s, _ in done_parsed if st_s == "계약완료")
+    done_sales_vals = [_item_num(d.get("예상매출(천원)")) for _, d in done_parsed if _item_num(d.get("예상매출(천원)")) is not None]
+    done_prof_vals = [_item_num(d.get("예상손익(천원)")) for _, d in done_parsed if _item_num(d.get("예상손익(천원)")) is not None]
+    done_months_short = []
+    for _, d in done_parsed:
+        ms = _month_short(d.get("오픈예상월") or "") or "미정"
+        if ms not in done_months_short:
+            done_months_short.append(ms)
 
     total_active = len(prog_own) + len(done_own) + len(co_active)
-    top_biz = [k for k, _ in sorted(biz_counter.items(), key=lambda x: -x[1])[:2]]
-    top_biz_txt = " · ".join(top_biz) if top_biz else "다양한 상권"
 
-    # 진단 등급 및 한 줄 진단 생성
+    # 비교 표용 '전주 대비 변동' 요약 텍스트 생성
+    if not snap_own and not my_sub_wks:
+        diff_short_txt = "-"
+    elif prev_snap_wk is None:
+        diff_short_txt = f"초기등록 {len(prog_own) + len(done_own)}건" if (prog_own or done_own) else "등록 물건 없음"
+    else:
+        d_chips = []
+        if recent_promoted:
+            d_chips.append(f"전환{len(recent_promoted)}")
+        if recent_new_prog:
+            d_chips.append(f"신규{len(recent_new_prog)}")
+        if recent_delayed:
+            d_chips.append(f"연기{len(recent_delayed)}")
+        pure_upd_n = max(0, len(recent_updated) - len(recent_delayed))
+        if pure_upd_n:
+            d_chips.append(f"갱신{pure_upd_n}")
+        if recent_deleted:
+            d_chips.append(f"삭제{len(recent_deleted)}")
+        diff_short_txt = " · ".join(d_chips) if d_chips else "변동없음"
+
+    # 5단계 진단 상태 판정 (출점·확정 순항 / 발굴·추진 활발 / 확정 전환 시급 / 파이프라인 부족 / 보고 미제출·대기)
     if total_active == 0 and not my_sub_wks:
-        grade_cls, grade_tag = "warn", "데이터 대기"
-        one_line = f"선택한 기간({len(sorted_wks)}주) 동안 아직 제출된 주간 활동 보고 데이터가 없습니다."
-        why_bullets = ["주간 업무보고 및 팀 활동계획을 제출하면 파이프라인 구성과 활동 패턴 브리핑이 자동으로 생성됩니다."]
-        actions = ["'내 보고 작성' 탭에서 현재 검토·추진 중인 물건과 주간 일정을 등록해 주세요."]
+        grade_cls, grade_tag, grade_dot = "empty", "보고 미제출·대기", "⚪"
+        one_line = f"선택한 기간({len(sorted_wks)}주) 동안 아직 제출된 주간업무보고 데이터가 없습니다."
+        why_bullets = ["주간업무보고 및 활동계획을 제출하면 확정·추진 물건 현황과 외근:내근 비율, 실오픈 흐름 브리핑이 자동으로 생성됩니다."]
+        actions = ["'내 보고 작성' 탭에서 현재 검토·추진 중인 물건과 주간 활동계획을 등록해 주세요."]
         closing_msg = "첫 주간보고 제출 후 바로 분석이 시작됩니다."
     else:
-        score = 65
-        if len(new_names) >= 2:
-            score += 12
-        elif len(new_names) == 1:
-            score += 6
-        if len(done_own) >= 1:
-            score += 10
-        if update_rate is not None:
-            score += 10 if update_rate >= 65 else (-10 if update_rate < 35 else 2)
-        if len(stale_items) >= 3:
-            score -= 12
-        elif len(stale_items) >= 1:
-            score -= 5
-        if field_rate is not None and field_rate >= 50:
-            score += 5
-
-        if score >= 78:
-            grade_cls, grade_tag = "good", "활발 · 선순환"
-        elif score >= 58:
-            grade_cls, grade_tag = "ok", "안정 추진 중"
-        else:
-            grade_cls, grade_tag = "warn", "파이프라인 점검 권장"
-
-        style_tag = (
-            "현장 외근·발굴 중심" if (field_rate is not None and field_rate >= 60)
-            else ("기획·입찰 검토 병행" if (field_rate is not None and field_rate >= 30) else "파이프라인 관리 중심")
+        own_cnt = len(prog_own) + len(done_own)
+        stalled_heavy = (
+            len(prog_own) >= 3 and (
+                len(unchanged_3w_items) >= max(2, (len(prog_own) + 1) // 2)
+                or len(stale_items) >= max(2, (len(prog_own) + 1) // 2)
+                or (update_rate is not None and update_rate < 30 and not recent_2m_open and not recent_new_prog)
+            )
         )
-        prom_focus = (
-            f"R&R 비중({rr_cnt}건)이 높은 편" if rr_cnt > sd_cnt
-            else (f"특수개발({sd_cnt}건)과 R&R({rr_cnt}건) 병행" if rr_cnt > 0 else f"특수개발 직발굴({sd_cnt}건) 중심")
+        if own_cnt <= 2 and len(done_own) == 0:
+            grade_cls, grade_tag, grade_dot = "low", "파이프라인 부족", "🟠"
+        elif len(done_own) >= 1 and (len(prog_own) >= 2 or len(done_own) >= 2 or recent_2m_open) and not stalled_heavy:
+            grade_cls, grade_tag, grade_dot = "good", "출점·확정 순항", "🟢"
+        elif stalled_heavy and len(done_own) == 0:
+            grade_cls, grade_tag, grade_dot = "warn", "확정 전환 시급", "🟡"
+        else:
+            grade_cls, grade_tag, grade_dot = "ok", "발굴·추진 활발", "🔵"
+
+        # 한 줄 진단 (상권 이야기 제외, 4가지 핵심 지표 압축)
+        co_inline = f"(+공동 {len(co_active)}건)" if co_active else ""
+        sched_inline = (
+            f"주간 일정은 <b>외근 {field_rate:.0f}% : 내근 {office_rate:.0f}%</b> 비중으로 운영 중입니다."
+            if work_slots > 0 else "주간 일정(오전/오후)은 아직 입력 전입니다."
         )
         one_line = (
-            f"<b>{grade_tag} ({style_tag}).</b> 현재 총 <b>{total_active}건</b>"
-            f"(추진 {len(prog_own)} · 확정/완료 {len(done_own)}"
-            + (f" · 공동 {len(co_active)}" if co_active else "")
-            + f")의 물건을 관리 중이며, 주로 <b>{escape(top_biz_txt)}</b> 상권({prom_focus})에 집중하고 있습니다."
+            f"<b>{grade_tag}.</b> 올해 누적 <b>{opened_cnt}점</b>을 실오픈했고 현재 확정·계약 대기 <b>{len(done_own)}건</b> · "
+            f"추진 물건 <b>{len(prog_own)}건</b>{co_inline}을 관리 중이며, {sched_inline}"
         )
 
-        # 왜 이 수준인지 (객관적 근거 3~4줄)
+        # 최근 추진 · 활동 현황 (요청하신 1~4번 순서)
         why_bullets = []
-        avg_sales_part = f", 입력된 예상일매출 평균은 <b>{fnum(sum(est_sales_list)/len(est_sales_list))}천원</b>" if est_sales_list else ""
-        biz_detail = ", ".join(f"{escape(k)} {v}건" for k, v in sorted(biz_counter.items(), key=lambda x: -x[1])[:3]) or "미분류"
-        why_bullets.append(
-            f"<b>타깃 포트폴리오:</b> 보유 물건 상권은 <b>{biz_detail}</b> 순으로 구성되어 있으며{avg_sales_part}입니다."
-        )
 
-        upd_part = (
-            f"전주 이월 물건의 실질 경과 업데이트율은 <b>{update_rate:.0f}%</b>({carry_updated}/{carry_total}건 갱신)"
-            if update_rate is not None else "현재 조회 구간 내 첫 스냅샷 기준으로 이월 비교 전 단계"
-        )
-        why_bullets.append(
-            f"<b>추진 속도 및 전환:</b> 최근 {len(sorted_wks)}주 중 <b>{len(my_sub_wks)}회</b> 보고를 제출했고, "
-            f"기간 내 신규 발굴 <b>{len(new_names)}건</b> · 계약완료/오픈확정 <b>{len(all_seen_done_names)}건</b>이며 {upd_part}입니다."
-        )
-
-        if work_slots > 0:
-            top_kws = ", ".join(f"{k}({c}회)" for k, c in sorted(sched_keywords.items(), key=lambda x: -x[1])[:3])
-            kw_note = f" 주요 활동 키워드는 <b>{top_kws}</b>입니다." if top_kws else ""
+        # 1. 오픈확정 · 계약완료 물건 현황
+        if done_parsed:
+            if len(done_parsed) <= 4:
+                sched_desc = ", ".join(
+                    f"<b>{escape(str(d.get('물건명') or '-'))}</b>({escape(str(d.get('오픈예상월') or '월미정'))}·{escape(st_s)})"
+                    for st_s, d in done_parsed
+                )
+            else:
+                mo_cnt = {}
+                for _, d in done_parsed:
+                    mk = str(d.get("오픈예상월") or "월미정").strip()
+                    mo_cnt[mk] = mo_cnt.get(mk, 0) + 1
+                sched_desc = ", ".join(f"{escape(k)} {v}건" for k, v in mo_cnt.items())
+            avg_s_txt = f"<b>{fnum(sum(done_sales_vals)/len(done_sales_vals))}천원</b>" if done_sales_vals else "미입력"
+            avg_p_txt = f"<b>{fnum(sum(done_prof_vals)/len(done_prof_vals))}천원</b>" if done_prof_vals else "미입력"
             why_bullets.append(
-                f"<b>주간 일정(활동계획) 패턴:</b> 기입된 업무 일정 <b>{work_slots}칸</b> 중 현장·외근·미팅이 "
-                f"<b>{field_slots}칸({field_rate:.0f}%)</b>, 내근·서류·회의가 <b>{office_slots}칸</b>입니다.{kw_note}"
+                f"<b>1. 확정 · 오픈예정 물건:</b> 총 <b>{len(done_parsed)}건</b>(오픈확정 {open_conf_cnt} · 계약완료 {contract_cnt})이며, "
+                f"오픈예정 시기는 {sched_desc}입니다. 입력된 예상 일매출 평균은 {avg_s_txt}, 예상 월손익 평균은 {avg_p_txt}입니다."
             )
         else:
             why_bullets.append(
-                "<b>주간 일정(활동계획) 패턴:</b> 조회 기간 내 기입된 오전/오후 상세 일정 슬롯이 아직 없어 외근·동선 비중은 집계 전입니다."
+                "<b>1. 확정 · 오픈예정 물건:</b> 현재 대기 중인 오픈확정·계약완료 물건은 <b>0건</b>이며, "
+                "보유 중인 추진 물건의 계약·확정 전환을 준비하는 단계입니다."
             )
 
-        if my_bids or opened_cnt:
+        # 2. 추진물건 현황 (총 건수 + 확정전환 / 신규등록 / 내용갱신 / 포기·삭제)
+        co_desc = f"(타인 주담당 공동참여 <b>{len(co_active)}건</b> 별도)" if co_active else ""
+        if prev_snap_wk is None:
+            p_names = [str(_parse_item_json(r.get("추진물건", "")).get("물건명") or "").strip() for r in prog_own]
+            p_names = [n for n in p_names if n]
+            preview_p = (
+                " — " + ", ".join(f"<b>{escape(n)}</b>" for n in p_names[:4])
+                + (f" 외 {len(p_names) - 4}건" if len(p_names) > 4 else "")
+            ) if p_names else ""
             why_bullets.append(
-                f"<b>연간 입찰 · 출점 연계:</b> 올해 '{PERF_SHEET_NAME}' 기준 누적 오픈 실점포는 <b>{opened_cnt}점</b>이며, "
-                f"입찰 원장에 등록된 참여 건은 <b>{len(my_bids)}건</b>(낙찰 {bid_win_cnt} · 진행중 {bid_wait_cnt})입니다."
+                f"<b>2. 추진 물건 현황:</b> 현재 총 <b>{len(prog_own)}건</b>{co_desc}{preview_p}이 첫 기준 주차 물건으로 등록되어 있습니다. "
+                "(다음 주차 제출분부터 전주 대비 확정전환·신규·내용갱신·포기 내역이 자동 비교됩니다)"
+            )
+        else:
+            prom_txt = ", ".join(f"<b>{escape(n)}</b>({escape(how)})" for n, how in recent_promoted) if recent_promoted else "없음"
+            new_txt = ", ".join(f"<b>{escape(n)}</b>" for n in recent_new_prog) if recent_new_prog else "없음"
+            if recent_updated:
+                upd_txt = ", ".join(f"<b>{escape(n)}</b>({escape(nt)})" for n, nt in recent_updated[:4])
+                if len(recent_updated) > 4:
+                    upd_txt += f" 외 {len(recent_updated) - 4}건"
+            else:
+                upd_txt = "없음"
+            del_txt = ", ".join(f"<b>{escape(n)}</b>" for n in recent_deleted) if recent_deleted else "없음"
+            why_bullets.append(
+                f"<b>2. 추진 물건 현황:</b> 현재 총 <b>{len(prog_own)}건</b>{co_desc} 추진 중 — 직전 제출 대비 "
+                f"<b>확정·계약 전환:</b> {prom_txt} / <b>신규 등록:</b> {new_txt} / "
+                f"<b>내용 갱신:</b> {upd_txt} / <b>포기·제외(삭제):</b> {del_txt}."
             )
 
-        # 맞춤 추천 액션 생성
+        # 3. 주간 일정 패턴 (외근 % : 내근 %)
+        if work_slots > 0:
+            lv_note = f" (휴가·반차 {leave_slots}칸 제외 기준)" if leave_slots > 0 else ""
+            why_bullets.append(
+                f"<b>3. 주간 일정 패턴 (외근 : 내근):</b> 실근무 일정 <b>{work_slots}칸</b> 중 "
+                f"<b>현장·외근·미팅 {field_rate:.0f}%({field_slots}칸) : 내근·서류·회의 {office_rate:.0f}%({office_slots}칸)</b> 비율입니다.{lv_note}"
+            )
+        else:
+            why_bullets.append(
+                "<b>3. 주간 일정 패턴 (외근 : 내근):</b> 조회 기간 내 기입된 오전/오후 상세 일정이 아직 없어 외근·내근 비율 집계 전입니다."
+            )
+
+        # 4. 최근 실제 오픈 점포 흐름 + 1번 예정 물건 연결 브리지
+        if opened_cnt == 0:
+            flow_txt = f"올해('{cur_yr[-2:]}년) 실오픈 점포는 아직 <b>0점</b>입니다."
+        else:
+            mo_seq = " · ".join(f"{mo}월 {len(open_by_mo[mo])}점" for mo in active_open_mos)
+            h2_cnt = sum(len(open_by_mo[mo]) for mo in active_open_mos if mo >= 7)
+            if open_gap_mos >= 3:
+                flow_txt = (
+                    f"올해 총 <b>{opened_cnt}점</b>({mo_seq})을 오픈했으나, "
+                    f"<b>{last_open_mo}월({escape(last_open_name)})</b> 이후 최근 {open_gap_mos}개월간 추가 오픈 공백이 이어지고 있습니다."
+                )
+            elif len(active_open_mos) >= 4 and max(len(open_by_mo[mo]) for mo in active_open_mos) <= 2:
+                flow_txt = (
+                    f"올해 총 <b>{opened_cnt}점</b>({mo_seq})으로 특정 월 쏠림 없이 연중 고르게 꾸준히 출점하고 있습니다 "
+                    f"(최근: {last_open_mo}월 {escape(last_open_name)})."
+                )
+            elif len(active_open_mos) >= 4:
+                flow_txt = (
+                    f"올해 총 <b>{opened_cnt}점</b>({mo_seq})으로 연중 지속적인 출점 흐름을 이어가고 있습니다 "
+                    f"(최근: {last_open_mo}월 {escape(last_open_name)})."
+                )
+            elif today_dt.month >= 7 and h2_cnt == opened_cnt and open_gap_mos <= 1:
+                flow_txt = f"상반기 공백 이후 하반기 들어 총 <b>{opened_cnt}점</b>({mo_seq})을 오픈하며 최근 출점 페이스가 올라오고 있습니다."
+            elif len(active_open_mos) == 1:
+                flow_txt = f"올해 총 <b>{opened_cnt}점</b>({mo_seq})이 {last_open_mo}월에 집중 오픈되었으며 최근 오픈점은 <b>{escape(last_open_name)}</b>입니다."
+            else:
+                flow_txt = (
+                    f"올해 총 <b>{opened_cnt}점</b>({mo_seq})으로 시기별 출점 변동폭이 있으며, "
+                    f"가장 최근 오픈은 <b>{last_open_mo}월({escape(last_open_name)})</b>입니다."
+                )
+
+        if done_parsed:
+            first_est_m = str(done_parsed[0][1].get("오픈예상월") or "차기").strip()
+            if opened_cnt == 0 or open_gap_mos >= 2:
+                bridge_txt = f" 다만 <b>{escape(first_est_m)}</b> 등 확정·계약 물건 <b>{len(done_parsed)}건</b>이 대기 중이어서 곧 출점 흐름이 이어질 예정입니다."
+            else:
+                bridge_txt = f" 후속으로도 <b>{escape(first_est_m)}</b> 등 확정 물건 <b>{len(done_parsed)}건</b>이 예정되어 있습니다."
+        else:
+            bridge_txt = " 현재 확정 대기 물건이 비어 있어 추진 물건의 조기 클로징 집중이 필요합니다." if (opened_cnt == 0 or open_gap_mos >= 3) else ""
+
+        why_bullets.append("<b>4. 최근 실오픈 흐름:</b> " + flow_txt + bridge_txt)
+
+        # 맞춤 추천 액션 생성 (기존 점검 포인트 유지 + 일정연기·3주 연속 미갱신 반영)
         actions = []
         if imminent_items:
             im_txt = ", ".join(f"<b>{escape(n)}</b>({escape(m)})" for n, m in imminent_items[:3])
@@ -6173,6 +6725,11 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
                 f"<b>오픈예상월 경과:</b> 오픈예상월이 이미 지났는데 아직 '추진물건' 단계인 {od_txt}{extra_od}은 "
                 "계약·오픈 여부를 확인해 상태를 올리거나 오픈예상월을 다시 잡아 주세요."
             )
+        if recent_delayed:
+            dl_txt = ", ".join(f"<b>{escape(n)}</b>({escape(sl)})" for n, sl in recent_delayed[:3])
+            actions.append(
+                f"<b>오픈예상월 연기 사유 점검:</b> 이번 주 오픈예상월이 순연된 {dl_txt} 물건의 지연 사유(인허가·임대조건·내부심의 등)를 점검해 추가 지연을 막아주세요."
+            )
         if stale_sched_items:
             _uc_set = set(unchanged_latest_names)
             sc_txt = ", ".join(
@@ -6184,37 +6741,50 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
                 f"<b>지난 일정 문구 점검:</b> 진행경과에 적힌 일정이 이미 지난 것으로 보이는 물건 — {sc_txt}{extra_sc}. "
                 "최근 협의 결과나 다음 일정으로 한 줄 갱신해 주세요. (문구 속 날짜를 규칙으로 읽은 참고 신호라 실제와 다르면 무시하셔도 됩니다)"
             )
-        if stale_items:
+        if unchanged_3w_items:
+            u3_txt = ", ".join(f"<b>{escape(n)}</b>({w}주 연속 동일)" for n, w in unchanged_3w_items[:3])
+            extra_u3 = f" 외 {len(unchanged_3w_items) - 3}건" if len(unchanged_3w_items) > 3 else ""
+            actions.append(
+                f"<b>연속 미갱신(방치) 물건 정리:</b> 3주 이상 동일 문구가 유지된 {u3_txt}{extra_u3}은 "
+                "실제 협의 진척 여부를 재점검하거나 실효성이 낮다면 과감히 목록에서 정리해 주세요."
+            )
+        elif stale_items:
             st_txt = ", ".join(f"<b>{escape(n)}</b>({w}주)" for n, w in stale_items[:3])
             extra_st = f" 외 {len(stale_items) - 3}건" if len(stale_items) > 3 else ""
             actions.append(
                 f"<b>장기 체류 물건 병목 해소:</b> 6주 이상 추진 단계에 머물러 있는 {st_txt}{extra_st}은 "
-                "임대·수수료 조건 재타진 또는 과감한 드롭(목록 정리) 판단을 권장합니다."
+                "임대·수수료 조건 재타진 또는 드롭(목록 정리) 판단을 권장합니다."
             )
-        if unchanged_latest_names:
+        elif unchanged_latest_names:
             uc_txt = ", ".join(f"<b>{escape(n)}</b>" for n in unchanged_latest_names[:3])
             actions.append(
                 f"<b>진행경과 최신화:</b> 직전 주차와 진행경과 문구가 동일한 물건({uc_txt} 등 {len(unchanged_latest_names)}건)은 "
                 "최근 협의 내용이나 대기 사유를 한 줄이라도 업데이트해 두면 히스토리 관리가 정확해집니다."
             )
-        if len(new_names) == 0 and len(sorted_wks) >= 2:
+        if own_cnt <= 2 and len(done_own) == 0:
             actions.append(
-                "<b>신규 파이프라인 보충:</b> 최근 조회 구간 내 신규 등록(NEW) 물건이 없습니다. 기존 건 클로징과 함께 초기 검토 물건 유입을 병행해 주세요."
+                "<b>신규 파이프라인 확충 시급:</b> 현재 보유 중인 추진 물건 모수가 적습니다. 현장 임장 및 신규 입찰·제안 타깃 발굴에 우선 집중해 주세요."
+            )
+        elif not is_initial_only and len(true_new_names) == 0 and len(sorted_wks) >= 2:
+            actions.append(
+                "<b>신규 파이프라인 보충:</b> 최근 조회 구간 내 새로 추가된 물건이 없습니다. 기존 건 클로징과 함께 초기 검토 물건 유입을 병행해 주세요."
             )
         if work_slots == 0 and my_sub_wks:
             actions.append(
-                "<b>주간 활동계획 기입:</b> 보고서 제출 시 하단 '주간 활동계획(월~금 오전/오후)'도 함께 채워주시면 팀 활동계획 공유와 외근 패턴 분석이 한층 정확해집니다."
+                "<b>주간 활동계획 기입:</b> 보고서 제출 시 하단 '주간 활동계획(월~금 오전/오후)'도 함께 채워주시면 팀 활동계획 공유와 외근:내근 패턴 분석이 정확해집니다."
             )
         if not actions:
             actions.append(
-                "<b>현재 리듬 유지:</b> 신규 물건 발굴, 진행경과 업데이트, 오픈 일정 관리가 모두 균형 있게 돌아가고 있습니다. "
-                "확정 대기 물건의 계약 전환에만 집중해 주세요."
+                "<b>현재 리듬 유지:</b> 확정 물건 확보, 추진 물건 경과 업데이트, 주간 활동계획이 모두 균형 있게 관리되고 있습니다."
             )
-        closing_msg = (
-            "파이프라인 선순환이 잘 유지되고 있습니다 👏"
-            if grade_cls == "good" else
-            ("안정적인 흐름입니다. 위 점검 항목만 가볍게 챙겨주세요 👍" if grade_cls == "ok" else "장기 체류 물건 정리와 경과 업데이트로 파이프라인 밀도를 높여보세요 💡")
-        )
+
+        closing_map = {
+            "good": "출점과 후속 파이프라인이 안정적으로 선순환하고 있습니다 👏",
+            "ok": "추진 활동이 활발합니다. 보유 물건 중 우선순위 타깃의 확정 전환에 집중해 보세요 👍",
+            "warn": "장기 미갱신 물건을 점검·정리하고 핵심 물건 클로징으로 돌파구를 만들어 보세요 💡",
+            "low": "신규 후보지 발굴과 파이프라인 모수 확충이 가장 필요한 시점입니다 🚀",
+        }
+        closing_msg = closing_map.get(grade_cls, "위 점검 항목을 가볍게 챙겨주세요 👍")
 
     return {
         "manager": mgr,
@@ -6224,20 +6794,29 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
         "total_active": total_active,
         "prog_cnt": len(prog_own),
         "done_cnt": len(done_own),
+        "done_months_short": done_months_short,
         "co_cnt": len(co_active),
-        "new_cnt": len(new_names),
+        "initial_cnt": len(initial_names),
+        "new_cnt": len(true_new_names),
+        "is_initial_only": is_initial_only,
         "update_rate": update_rate,
         "carry_updated": carry_updated,
         "carry_total": carry_total,
         "stale_cnt": len(stale_items),
+        "unchanged_3w_cnt": len(unchanged_3w_items),
         "avg_weeks": avg_weeks,
         "max_weeks": max_weeks,
         "field_rate": field_rate,
+        "office_rate": office_rate,
         "work_slots": work_slots,
         "field_slots": field_slots,
-        "top_biz_txt": top_biz_txt,
+        "office_slots": office_slots,
+        "opened_cnt": opened_cnt,
+        "last_open_mo": last_open_mo,
+        "diff_short_txt": diff_short_txt,
         "grade_cls": grade_cls,
         "grade_tag": grade_tag,
+        "grade_dot": grade_dot,
         "one_line": one_line,
         "why_bullets": why_bullets,
         "actions": actions,
@@ -6246,18 +6825,28 @@ def _analyze_member_work_pattern(mgr_name, records, target_weeks, cur_code, bid_
 
 
 def _member_insight_card_html(info):
-    """이미지4 레이아웃(상단 정량 카드 2+3단 + 하단 ✨ AI 스타일 진단 리포트 박스) HTML을 생성합니다."""
-    upd_val = f"{info['update_rate']:.0f}%" if info["update_rate"] is not None else "신규 기준"
+    """상단 정량 카드(2+3단) + 하단 개인 상세 브리핑 박스 HTML을 생성합니다."""
+    upd_val = f"{info['update_rate']:.0f}%" if info["update_rate"] is not None else "초기 기준"
     upd_sub = (
         f"이월 {info['carry_total']}건 중 {info['carry_updated']}건 실제 갱신"
-        if info["update_rate"] is not None else "연속 2주 이상 제출 시 전주 대비 자동 산출"
+        if info["update_rate"] is not None else "연속 2회차 이상 제출 시 전주 대비 산출"
     )
-    fld_val = f"{info['field_rate']:.0f}%" if info["field_rate"] is not None else "-"
-    fld_sub = (
-        f"기입 일정 {info['work_slots']}칸 중 현장·외근 {info['field_slots']}칸"
-        if info["work_slots"] > 0 else "기입된 주간 일정 슬롯 없음"
-    )
-    co_note = f" · 공동 {info['co_cnt']}건" if info["co_cnt"] else ""
+    if info["work_slots"] > 0 and info["field_rate"] is not None and info["office_rate"] is not None:
+        fld_val = f"{info['field_rate']:.0f}% : {info['office_rate']:.0f}%"
+        fld_sub = f"실근무 {info['work_slots']}칸 (외근 {info['field_slots']} · 내근 {info['office_slots']})"
+    else:
+        fld_val = "-"
+        fld_sub = "기입된 주간 일정 슬롯 없음"
+
+    if info["is_initial_only"]:
+        new_val = f"초기 {info['initial_cnt']}건"
+        new_sub = "최초 기준 등록 물건 (2회차부터 신규 집계)"
+    else:
+        new_val = f"+{info['new_cnt']}건"
+        new_sub = f"초기 등록({info['initial_cnt']}건) 제외 순수 신규 발굴"
+
+    co_note = f" · 공동 {info['co_cnt']}" if info["co_cnt"] else ""
+    open_sub = f"올해 실오픈 {info['opened_cnt']}점" + (f" (최근 {info['last_open_mo']}월)" if info["last_open_mo"] else "")
 
     why_li = "".join(f"<li>{b}</li>" for b in info["why_bullets"])
     act_li = "".join(f"<li>{a}</li>" for a in info["actions"])
@@ -6265,20 +6854,20 @@ def _member_insight_card_html(info):
     return (
         f'<div class="ai-kpi-top">'
         f'  <div class="ai-kcard"><div class="kl">가동 파이프라인</div>'
-        f'    <div class="kv">{info["total_active"]}건<small>(추진 {info["prog_cnt"]} · 확정/완료 {info["done_cnt"]}{co_note})</small></div>'
-        f'    <div class="ks">주력 상권: {escape(info["top_biz_txt"])} · 제출 {info["sub_cnt"]}/{info["win_cnt"]}주</div></div>'
+        f'    <div class="kv">{info["total_active"]}건<small>(확정/완료 {info["done_cnt"]} · 추진 {info["prog_cnt"]}{co_note})</small></div>'
+        f'    <div class="ks">{open_sub} · 보고 제출 {info["sub_cnt"]}/{info["win_cnt"]}주</div></div>'
         f'  <div class="ai-kcard"><div class="kl">경과 실질 업데이트율</div>'
         f'    <div class="kv">{upd_val}</div>'
         f'    <div class="ks">{upd_sub}</div></div>'
         f'</div>'
         f'<div class="ai-kpi-bot">'
         f'  <div class="ai-kcard"><div class="kl">기간 내 신규 발굴</div>'
-        f'    <div class="kv">+{info["new_cnt"]}건</div>'
-        f'    <div class="ks">조회 기간 내 최초 등록(NEW) 물건</div></div>'
-        f'  <div class="ai-kcard"><div class="kl">장기 체류(6주+) 물건</div>'
-        f'    <div class="kv">{info["stale_cnt"]}건</div>'
-        f'    <div class="ks">평균 추진 {info["avg_weeks"]:.1f}주 · 최장 {info["max_weeks"]}주</div></div>'
-        f'  <div class="ai-kcard"><div class="kl">현장·외근 일정 비중</div>'
+        f'    <div class="kv">{new_val}</div>'
+        f'    <div class="ks">{new_sub}</div></div>'
+        f'  <div class="ai-kcard"><div class="kl">장기 체류 · 연속 미갱신</div>'
+        f'    <div class="kv">{info["stale_cnt"]}건 <small>/ 미갱신 {info["unchanged_3w_cnt"]}건</small></div>'
+        f'    <div class="ks">6주+ 장기 체류 · 3주+ 동일 문구 · 평균 {info["avg_weeks"]:.1f}주</div></div>'
+        f'  <div class="ai-kcard"><div class="kl">외근 : 내근 일정 비중</div>'
         f'    <div class="kv">{fld_val}</div>'
         f'    <div class="ks">{fld_sub}</div></div>'
         f'</div>'
@@ -6286,12 +6875,12 @@ def _member_insight_card_html(info):
         f'  <div class="ai-diag-title">✨ 업무 패턴 · 파이프라인 진단 — {escape(info["manager"])}</div>'
         f'  <div class="ai-one-head"><i class="ai-dot {info["grade_cls"]}"></i>한 줄 진단</div>'
         f'  <div class="ai-one-body">{info["one_line"]}</div>'
-        f'  <div class="ai-sec-h">왜 이 수준인지</div>'
+        f'  <div class="ai-sec-h">최근 추진 · 활동 현황</div>'
         f'  <ul class="ai-ul">{why_li}</ul>'
         f'  <div class="ai-sec-h">맞춤 추천 액션 · 점검 포인트</div>'
         f'  <ol class="ai-ol">{act_li}</ol>'
         f'  <div class="ai-close-msg">{escape(info["closing_msg"])}</div>'
-        f'  <div class="ai-foot">최근 {info["win_cnt"]}주 주간업무보고 · 팀 활동계획 · 입찰/출점 원장 데이터 기반 자동 분석 브리핑입니다.</div>'
+        f'  <div class="ai-foot">최근 {info["win_cnt"]}주 주간업무보고 · 팀 활동계획 · 점포마스터 출점 원장 데이터 기반 자동 분석 브리핑입니다.</div>'
         f'</div>'
     )
 
@@ -6356,19 +6945,34 @@ def _render_weekly_insights(get_gc, D, login_members, team_display_members, reco
         st.markdown("##### :material/analytics: 팀원별 파이프라인 · 활동 패턴 비교")
         comp_rows = []
         for inf in infos:
-            dot_em = "🟢" if inf["grade_cls"] == "good" else ("🔵" if inf["grade_cls"] == "ok" else "🟡")
+            open_cell = f"{inf['opened_cnt']}점" + (f" (최근 {inf['last_open_mo']}월)" if inf["last_open_mo"] else "")
+            if inf["done_cnt"] > 0:
+                m_hint = ", ".join(inf["done_months_short"][:2])
+                if len(inf["done_months_short"]) > 2:
+                    m_hint += "…"
+                done_cell = f"{inf['done_cnt']}건 ({m_hint})"
+            else:
+                done_cell = "0건"
+            prog_cell = f"{inf['prog_cnt']}건" + (f" (+공동{inf['co_cnt']})" if inf["co_cnt"] else "")
+            ratio_cell = (
+                f"{inf['field_rate']:.0f}% : {inf['office_rate']:.0f}%"
+                if inf["work_slots"] > 0 and inf["field_rate"] is not None else "-"
+            )
+            upd_cell = (
+                f"{inf['update_rate']:.0f}%"
+                if inf["update_rate"] is not None
+                else ("초기기준" if inf["is_initial_only"] and (inf["prog_cnt"] + inf["done_cnt"]) > 0 else "-")
+            )
             comp_rows.append({
                 "담당자": inf["manager"],
-                "진단 상태": f"{dot_em} {inf['grade_tag']}",
-                "제출(주)": f"{inf['sub_cnt']}/{inf['win_cnt']}",
-                "가동합계": f"{inf['total_active']}건",
-                "추진중": f"{inf['prog_cnt']}건",
-                "확정·완료": f"{inf['done_cnt']}건",
-                "기간신규": f"+{inf['new_cnt']}건",
-                "경과갱신율": f"{inf['update_rate']:.0f}%" if inf["update_rate"] is not None else "-",
-                "장기(6주+)": f"{inf['stale_cnt']}건",
-                "외근비중": f"{inf['field_rate']:.0f}%" if inf["field_rate"] is not None else "-",
-                "주력 상권": inf["top_biz_txt"],
+                "진단 상태": f"{inf['grade_dot']} {inf['grade_tag']}",
+                "보고제출": f"{inf['sub_cnt']}/{inf['win_cnt']}주",
+                "올해 실오픈": open_cell,
+                "확정·완료(예정)": done_cell,
+                "추진중": prog_cell,
+                "전주 대비 변동": inf["diff_short_txt"],
+                "경과갱신율": upd_cell,
+                "외근 : 내근": ratio_cell,
             })
         comp_cols = list(comp_rows[0].keys())
         st.markdown(_wk_table_html(comp_rows, comp_cols), unsafe_allow_html=True)
